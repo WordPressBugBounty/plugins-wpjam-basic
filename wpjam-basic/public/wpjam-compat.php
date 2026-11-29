@@ -673,7 +673,7 @@ function wpjam_get_term_level($term){
 }
 
 function wpjam_get_term_id_field($tax='category', $args=[]){
-	return wpjam_field('taxonomy:'.$tax, $args);
+	return WPJAM_Term::get_field(['taxonomy'=>$tax]+$args);
 }
 
 if(!function_exists('array_pulls')){
@@ -972,7 +972,7 @@ function wpjam_bit($bit=0){
 }
 
 function wpjam_get_post_id_field($type='post', $args=[]){
-	return wpjam_field('post_type:'.$type, $args);
+	return WPJAM_Post::get_field(['post_type'=>$type]+$args);
 }
 
 function wpjam_get_post_image_url($image_id, $size='full'){

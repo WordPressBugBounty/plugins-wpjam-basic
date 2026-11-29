@@ -104,8 +104,9 @@ function wpjam_send_json($data=[], $code=null){
 		$data	= ['errcode'=>0];
 	}elseif($data === false || is_null($data)){
 		$data	= ['errcode'=>'-1', 'errmsg'=>'error'];
-	}elseif(is_wp_error($data) || wpjam_is_assoc_array($data)){
+	}elseif(($error = is_wp_error($data)) || wpjam_is_assoc_array($data)){
 		$data	= wpjam_error($data);
+		$code	??= $error && is_int($status = wpjam_pull($data, 'status')) ? $status : null;
 	}
 
 	$data	= wpjam_json_encode($data);
@@ -1351,8 +1352,8 @@ function wpjam_set($arr, $key, ...$args){
 	return $arr;
 }
 
-function wpjam_pack($value, $key){
-	return is_null($key) ? $value : wpjam_set([], $key, $value);
+function wpjam_pack($value, $path){
+	return ($path ?? []) === [] ? $value : wpjam_set([], $path, $value);
 }
 
 function wpjam_some($arr, $cb){
@@ -1636,17 +1637,15 @@ function wpjam_cookie($key, ...$args){
 }
 
 // Date
-function wpjam_date($format, $ts=null){
-	$ts	??= time();
-	$dt	= $ts ? date_create('@'.$ts) : null;
+function wpjam_date($format, $value=null){
+	$num	= is_numeric($value	??= time());
+	$dt		= $num ? date_create('@'.$value) : (is_string($value) && trim($value) !== '' ? date_create($value) : false);
 
-	return $dt ? $dt->setTimezone(wp_timezone())->format($format) : '';
+	return $dt ? ($num ? $dt->setTimezone(wp_timezone()) : $dt)->format($format) : null;
 }
 
 function wpjam_strtotime($str){
-	$dt	= $str ? date_create($str, wp_timezone()) : null;
-
-	return $dt ? $dt->getTimestamp() : 0;
+	return $str && ($dt = date_create($str, wp_timezone())) ? $dt->getTimestamp() : 0;
 }
 
 function wpjam_human_time_diff($from, $to=0){
@@ -1654,9 +1653,8 @@ function wpjam_human_time_diff($from, $to=0){
 }
 
 function wpjam_human_date_diff($from, $to=0){
-	$zone	= wp_timezone();
-	$to		= $to ? date_create($to, $zone) : current_datetime();
-	$from	= $from ? date_create($from, $zone) : '';
+	$to		= $to ? date_create($to, wp_timezone()) : current_datetime();
+	$from	= $from ? date_create($from, wp_timezone()) : '';
 
 	if(!$from || !$to){
 		return '';

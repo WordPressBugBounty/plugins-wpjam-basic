@@ -227,7 +227,7 @@ class WPJAM_Verify{
 			return false;
 		}
 
-		update_user_meta($user_id, 'wpjam_weixin_user', array_merge($response, ['last_update'=>time()]));
+		update_user_meta($user_id, 'wpjam_weixin_user', wp_slash(array_merge($response, ['last_update'=>time()])));
 
 		return true;
 	}
@@ -246,7 +246,7 @@ class WPJAM_Verify{
 			'response'		=> 'redirect',
 			'validate'		=> true,
 			'callback'		=> function($data){
-				update_user_meta(get_current_user_id(), 'wpjam_weixin_user', array_merge(self::request($data, true), ['last_update'=>time(), 'subscribe'=>1]));
+				update_user_meta(get_current_user_id(), 'wpjam_weixin_user', wp_slash(array_merge(self::request($data, true), ['last_update'=>time(), 'subscribe'=>1])));
 
 				return ['url'=>admin_url('page=wpjam-extends')];
 			},

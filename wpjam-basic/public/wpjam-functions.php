@@ -162,11 +162,11 @@ function wpjam_call_option($name, $method, ...$args){
 function wpjam_setting(...$args){
 	if($args && is_array($args[0]) && ($args = $args[0])){
 		if($option	= $args['option_name'] ?? ''){
-			$object	= wpjam_get_option($option, 'object');
 			$name	= $args['setting_name'] ?? ($args['setting'] ?? null);
-			$value	= ($object->option_type === 'array' && $object->get_fields()) ? $object->prepare_by_fields() : $object->get_option();
+			$object	= wpjam_get_option($option, 'object');
+			$data	= $object->prepare();
 
-			return [(($args['output'] ?? '') ?: ($name ?: $option))=> ($name ? wpjam_get($value, $name) : $value)];
+			return [(($args['output'] ?? '') ?: ($name ?: $option))=> ($name ? wpjam_get($data, $name) : $data)];
 		}
 	}else{
 		$args[0] === 'option' && array_shift($args);	// 兼容
@@ -197,7 +197,7 @@ function wpjam_parse_json_module($module){
 
 function wpjam_is_json_request(){
 	return get_option('permalink_structure')
-	? (bool)preg_match("/\/api\/.*\.json/", $_SERVER['REQUEST_URI'])
+	? (bool)preg_match('#/api/.+\.json/?$#', (string)wp_parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH))
 	: (($_GET['module'] ?? '') == 'json');
 }
 
@@ -740,7 +740,25 @@ function wpjam_get_authors($args=[]){
 }
 
 function wpjam_get_current_user($required=false){
+	if(rest_get_authenticated_app_password()){
+		return wpjam_get_user(get_current_user_id());
+	}
+
+	if($required === 'application_password'){
+		return new WP_Error('rest_not_logged_in', __('You are not currently logged in.'), ['status'=>401]);
+	}
+
 	$value	= wpjam_var('user', fn()=> apply_filters('wpjam_current_user', null));
+
+	if(wpjam_if_error($value, null)){
+		if($value['user_id'] ?? ''){
+			wp_set_current_user($value['user_id']);
+		}
+	}else{
+		if(!$value || $value->get_error_code() == 'bad_authentication'){
+			$value	= wpjam_get_user(get_current_user_id()) ?: $value;
+		}
+	}
 
 	return $required ? (is_null($value) ? new WP_Error('bad_authentication') : $value) : wpjam_if_error($value, null);
 }
@@ -1073,12 +1091,35 @@ function wpjam_transient($name, $cb=null, $args=[], $global=false){
 }
 
 function wpjam_increment($name, $max=0, $expire=86400, $global=false){
+	if(!is_numeric($max)){
+		$key	= $max.':'.$name;
+
+		return wpjam_var($key, wpjam_var($key)+1);
+	}
+
 	$value	= (int)wpjam_cache($name, $global);
 
 	return wpjam_cache($name, $global, ($max && $value >= $max) ? 1 : (int)$value+1, ['expire'=>$expire, 'force'=>true]);
 }
 
-function wpjam_lock($name, $expire=10, $group=false){
+function wpjam_lock($name, ...$args){
+	if(is_array($name)){
+		$cb 	= array_shift($args);
+		$lock	= $name && array_is_list($name) && $name[0] && is_string($name[0]) ? $name : [];
+
+		if($lock && wpjam_locked(...$lock)){
+			wpjam_throw('access_locked', '操作正在进行中，请稍后重试。', ['status'=>409]);
+		}
+
+		try{
+			return wpjam_try($cb, ...$args);
+		}finally{
+			$lock && wpjam_unlock(...array_filter($lock, fn($v)=> is_string($v) || is_bool($v)));
+		}
+	}
+
+	$expire	= array_find($args, fn($v)=> is_int($v)) ?? 10;
+	$group	= array_find($args, fn($v)=> is_bool($v) || is_string($v)) ?? false;
 	$group	= is_bool($group) ? ($group ? 'site-' : '').'transient' : ($group ?: 'default');
 
 	return $expire == -1 ? wp_cache_delete($name, $group) : (wp_cache_get($name, $group, true) || !wp_cache_add($name, 1, $group, $expire));
@@ -1088,7 +1129,7 @@ function wpjam_locked($name, $expire=10,  $group=false){
 	return wpjam_lock($name, $expire, $group);
 }
 
-function wpjam_unlock($name,  $group=false){
+function wpjam_unlock($name, $group=false){
 	return wpjam_lock($name, -1, $group);
 }
 

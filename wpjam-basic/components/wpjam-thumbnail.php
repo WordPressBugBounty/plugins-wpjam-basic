@@ -113,7 +113,7 @@ class WPJAM_Thumbnail{
 
 	public static function add_hooks(){
 		return [
-			self::get_setting('disable_pdf_preview') ? ['fallback_intermediate_image_sizes', []] : '',
+			self::get_setting('disable_pdf_preview') ? ['fallback_intermediate_image_sizes', '__return_empty_array'] : '',
 			self::get_setting('auto') ? ['has_post_thumbnail', fn($has, $post)=> $has ?: (bool)wpjam_get_post_thumbnail_url($post), 10, 2] : '',
 			['wpjam_post_thumbnail_url', fn($url, $post)=> is_object_in_taxonomy($post, 'category') ? (self::get_post_thumbnail_url($post) ?: ($url ?: self::get_default())) : $url, 1, 2],
 			['post_thumbnail_html', [self::class, 'filter_post_thumbnail_html'], 10, 5]

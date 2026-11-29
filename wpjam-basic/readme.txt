@@ -53,12 +53,29 @@ WPJAM Basic 主要功能，就是去掉 WordPress 当中一些不常用的功能
 
 == Changelog ==
 
-= 7.1.4 = 
+= 7.1.5 =
 * 新增函数 wpjam_contains，在数组中搜索指定关键字，并支持指定搜索字段。
 * 新增函数 wpjam_invalid，wpjam_throw 的快捷方式，抛出 invalid_ 类型的异常
 * 新增函数 wpjam_get_post_cache / wpjam_update_post_cache 基于最后修改时间进行缓存
 * 新增函数 wpjam_get_or_create 先获取如无则创建（并通过锁防止重复创建）
-* 新增函数 wpjam_loop 通过生成器方式解析 post（支持 callback）
+* 新增函数 wpjam_each()，替代无需返回结果的 wpjam_map() 调用
+* 新增函数 wpjam_loop 通过生成器方式解析post（支持 callback）
+* 增强 wpjam_rule 和 wpjam_match，支持聚合及更完整的条件匹配。
+* 增强 wpjam_sort，支持多字段、字段映射、逐字段默认值并保留原键。
+* 增强 wpjam_exists、wpjam_date、wpjam_entry、wpjam_entries 等工具函数。
+* JSON 接口支持 WordPress Application Password 鉴权和接口级权限校验。
+* wpjam_send_json 支持将 WP_Error 的 status 作为 HTTP 状态码。
+* JSON 接口和 List Table 操作统一加锁、冲突检测及错误处理。
+* List Table 新增 async 模式，支持异步查询、续请求和 notice 透传。
+* 全面优化 WPJAM_Chart，改为实例化调用，增强 line、bar、donut、compare，支持多图 Tab、日期粒度、两期对比和 tooltip。
+* List Table 接入 Chart 和 Processor，自动生成图表、汇总和平均行。
+* 全面优化 WPJAM_Processor，新增变量、公式、mapping、item_callback、dashboard、columnar 和 preserve_keys 能力。
+* groupby 和 orderby 支持回调，Processor 支持按原始键或连续键输出。
+* 重构字段 hooks 注册和渲染流程，Basic 优化配置迁移到字段 hooks。
+* 日期字段统一格式化和校验，字段 hooks 可接收字段值并复用选项默认值。
+* 修复 Meta 数据写入 slash 处理，避免路径、引号和反斜杠被破坏。
+* 修复序列化 post_content 的权限和 KSES 处理，普通用户内容先清理再序列化，管理员内容保持原样。
+* 改进 HTTP FILE 模式，改用标准 POST 和 cURL 上传流程。
 
 = 7.1 =
 * 新增函数 wpjam_cookie 实现 Cookie 的获取和设置，并支持数组方式。

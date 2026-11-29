@@ -185,7 +185,9 @@ function wpjam_hooks($name, ...$args){
 		return wpjam_map(array_filter($name), fn($n)=> wpjam_hooks(...(is_array($n) ? $n : [$n, ...$args])));
 	}
 
-	return WPJAM_Hook::batch(...($name === '-' ? ['remove', ...$args] : ['add', $name, ...$args]));
+	if($name && is_string($name)){
+		return WPJAM_Hook::batch(...($name === '-' ? ['remove', ...$args] : ['add', $name, ...$args]));
+	}
 }
 
 function wpjam_hook($name, ...$args){
@@ -500,8 +502,12 @@ function wpjam_throw($code, $msg='', $data=[]){
 	throw new WPJAM_Exception(is_wp_error($code) ? $code : new WP_Error($code, $msg, $data));
 }
 
-function wpjam_invalid($type, $msg=''){
-	wpjam_throw('invalid_'.$type, $msg);
+function wpjam_invalid($type, $msg='', $data=[]){
+	wpjam_throw('invalid_'.($type ?: 'value'), $msg, $data);
+}
+
+function wpjam_required($type, $msg='', $data=[]){
+	wpjam_throw(($type ?: 'value').'_required', $msg, $data);
 }
 
 function wpjam_error(...$args){
@@ -650,6 +656,8 @@ function wpjam_loaded(...$args){
 		'title'		=> '扩展管理',
 		'menu_page'	=> ['parent'=>'wpjam-basic', 'order'=>3, 'function'=>'tab', 'tabs'=>['extends'=>['order'=>20, 'title'=>'扩展管理', 'function'=>'option']]]
 	]);
+
+	add_action('wp_loaded', fn()=> ob_start(fn($html)=> apply_filters('wpjam_html', $html)));
 
 	if(!wpjam_is_json_request()){
 		add_filter('request',	'wpjam_parse_query_vars', 11);
@@ -872,4 +880,8 @@ wpjam_style('remixicon',	['src'=>'/remixicon/4.2.0/remixicon.min.css', 'method'=
 wpjam_load_extends(dirname(__DIR__).'/components');
 
 wpjam_load('plugins_loaded', 'wpjam_loaded', 0);
+
+if(wpjam_is_json_request()){
+	add_filter('application_password_is_api_request', '__return_true', 0);
+}
 

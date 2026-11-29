@@ -235,7 +235,7 @@ class WPJAM_Post_Type extends WPJAM_Core{
 
 					if($k == 'thumbnail' && count($images) == 1){
 						$i	= array_first($images);
-						$q	= wpjam_image($i, 'query') ?: wpjam_tap(wpjam_image($i, 'size') ?: ['width'=>0, 'height'=>0], fn($q)=> !empty($args['post_id']) && update_post_meta($args['post_id'], 'images', [add_query_arg($q, $i)]));
+						$q	= wpjam_image($i, 'query') ?: wpjam_tap(wpjam_image($i, 'size') ?: ['width'=>0, 'height'=>0], fn($q)=> !empty($args['post_id']) && update_post_meta($args['post_id'], 'images', wp_slash([add_query_arg($q, $i)])));
 
 						$v	= ($o = $q['orientation'] ?? '') ? ($ss[$o == 'landscape' ? 2 : 3] ?? $v) : $v;
 					}
@@ -331,11 +331,6 @@ class WPJAM_Post_Type extends WPJAM_Core{
 	}
 
 	public static function add_hooks(){
-		$hook	= 'content_save_pre';
-		$cb		= 'wp_filter_post_kses';
-
-		wpjam_hook($hook, 'tap', fn($c)=> is_serialized($c) && remove_filter($hook, $cb) && wpjam_once($hook, 'tap', fn()=> add_filter($hook, $cb), 11), 1);
-
 		add_filter('post_type_link', fn($link, $post)=> str_replace('%post_id%', $post->ID, $link), 1, 2);
 
 		add_filter('posts_clauses', [static::class, 'filter_clauses'], 1, 2);
@@ -689,7 +684,15 @@ class WPJAM_Post extends WPJAM_Instance{
 		$key	= 'post_content';
 		$data	+= wpjam_array(get_class_vars('WP_Post'), fn($k, $v)=> try_prefix($k, '-', 'post_') && isset($data[$k]) ? ['post_'.$k, $data[$k]] : null);
 
-		return (is_array($data[$key] ?? '') ? [$key=>serialize($data[$key])] : [])+$data+(!$post_id && method_exists(static::class, 'is_publishable') ? ['post_status'=>'draft'] : []);
+		if(is_array($data[$key] ?? '')){
+			$serialized	= serialize(current_user_can('unfiltered_html') ? $data[$key] : map_deep($data[$key], fn($v) => is_string($v) ? wp_kses_post($v) : $v));
+
+			$data[$key]	= $placeholder = 'wpjam_serialized_'.wp_generate_password(32, false);
+
+			wpjam_once('maybe', 'content_save_pre', fn($v)=> $v === $placeholder ? wp_slash($serialized) : null, 11);
+		}
+
+		return $data+(!$post_id && method_exists(static::class, 'is_publishable') ? ['post_status'=>'draft'] : []);
 	}
 
 	public static function get_by_ids($post_ids){
@@ -1218,7 +1221,7 @@ class WPJAM_Bind extends WPJAM_Register{
 	}
 
 	public function update_openid($meta_type, $object_id, $openid){
-		$args	= [$meta_type, $object_id, $this->bind_key, $openid];
+		$args	= [$meta_type, $object_id, wp_slash($this->bind_key), wp_slash($openid)];
 
 		return $openid ? update_metadata(...$args) : delete_metadata(...array_slice($args, 0, 3));
 	}
@@ -1406,7 +1409,7 @@ class WPJAM_User_Signup extends WPJAM_Register{
 		}
 
 		if($action != 'login' && !is_user_logged_in()){
-			wpjam_throw('login_required', '登录之后才能执行绑定操作！');
+			wpjam_required('login', '登录之后才能执行绑定操作！');
 		}
 
 		return $get

@@ -906,7 +906,7 @@ class WPJAM_Hook extends WPJAM_Args{
 
 		if($name && $args){
 			$cb		= array_shift($args);
-			$multi	= wp_is_numeric_array($cb) && !is_callable($cb);
+			$multi	= $cb && wp_is_numeric_array($cb) && !is_callable($cb);
 			$result	= wpjam_map($multi ? $cb : [$cb], fn($cb)=> self::$action($name, $cb, ...$args));
 
 			return $multi ? $result : $result[0];
@@ -1173,7 +1173,7 @@ class WPJAM_File extends WPJAM_Args{
 					return $result[$field];
 				}
 
-				update_post_meta($result, 'source_url', $url);
+				update_post_meta($result, 'source_url', wp_slash($url));
 			}catch(Exception $e){
 				if(isset($tmp)){
 					@unlink($tmp);

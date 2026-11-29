@@ -13,6 +13,7 @@ body{
 
 .hidden{
 	display:none;
+	&[hidden]{display:none !important;}
 }
 
 .green{
@@ -27,10 +28,6 @@ body{
 	display:inline-flex;
 	flex-direction:column;
 	gap:6px;
-
-	&.hidden{
-		display:none;
-	}
 }
 
 .direction-row{
@@ -39,10 +36,6 @@ body{
 	align-items:center;
 	gap:6px 10px;
 	line-height:var(--line-height);
-
-	&.hidden{
-		display:none;
-	}
 }
 
 .wrap-text,
@@ -465,7 +458,9 @@ input[type=checkbox].switch{
 	}
 }
 
-.expandable{
+.expandable,
+input[data-type]:is(.tiny-text, .small-text),
+textarea[data-type="textarea"]{
 	field-sizing:content;
 
 	&:is(input){
@@ -574,7 +569,11 @@ form.chart-form{
 	gap:10px;
 }
 
-div.donut-chart-wrap{
+div.wpjam-chart{
+	position:relative;
+}
+
+div.wpjam-chart-wrap{
 	display:flex;
 	gap:40px;
 	margin-bottom:20px;
@@ -624,8 +623,6 @@ fieldset{
 	> .field-group,
 	> .inline{
 		margin:0 0 .5em !important;
-
-		&.hidden{display:none;}
 	}
 
 	> .field-group{
@@ -887,6 +884,12 @@ label.image-radio{
 		background: #ddd;
 		padding: 4px 8px;
 	}
+}
+
+input.mix-tag:has(+ input[type="hidden"] + .mix-tag-editor){
+	position:absolute;
+	left:-9999px;
+	width:1px;
 }
 
 div.mix-tag-editor{
@@ -1167,8 +1170,6 @@ form table.form-table{
 	.description{font-size:13px;}
 
 	fieldset{
-		label.hidden{display:none}
-
 		.after, .description{margin-bottom:0.5em;}
 	}
 
@@ -1181,7 +1182,7 @@ form table.form-table{
 	}
 }
 
-table.numberable{
+table:has(> tbody > tr > .column-no){
 	counter-reset:row-no var(--offset, 0);
 
 	> tbody > tr:not(.sum-row, .avg-row, .no-items, .ui-sortable-placeholder, [data-highlight="delete"]) > .column-no:empty{
@@ -1224,6 +1225,10 @@ table.wp-list-table{
 
 		&.unapproved > *{
 			background-color:#fcf9e8;
+		}
+
+		&:hover:not(.layout-calendar *, .no-items, .inline-edit-row, .ui-sortable-placeholder) > *{
+			background-color:#dbeaf5;
 		}
 
 		table.striped &:nth-child(even){
@@ -1770,10 +1775,6 @@ div#poststuff{
 	background:#fff;
 
 	h2{font-size:32px;}
-}
-
-@media screen and (max-width:782px){
-	input.hidden{display:none !important;}
 }
 
 @media screen and (min-width:783px){

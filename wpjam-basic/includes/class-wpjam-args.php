@@ -287,16 +287,6 @@ class WPJAM_Args implements ArrayAccess, IteratorAggregate, JsonSerializable{
 		return $this->get_args();
 	}
 
-	public function sandbox($cb, ...$args){
-		try{
-			$archive	= $this->get_args();
-
-			return wpjam_call($cb, ...$args);
-		}finally{
-			$this->args	= $archive;
-		}
-	}
-
 	public function is_active(){
 		return true;
 	}
@@ -554,22 +544,38 @@ class WPJAM_Registry extends WPJAM_Args{
 
 class WPJAM_JSON extends WPJAM_Register{
 	public function __invoke(){
-		if($this->grant && !class_exists('WPJAM_Grant')){
-			return new WP_Error('grant_required', '该接口需要启用 Grant 鉴权扩展。');
+		if($this->pull('jsonp') === false && wpjam_pull($_GET, '_jsonp') !== null){
+			wpjam_throw('jsonp_disabled', '该接口仅支持 JSON。', ['status'=>400]);
 		}
 
-		$method		= $this->method ?: $_SERVER['REQUEST_METHOD'];
-		$attr		= $method != 'POST' && !str_ends_with($this->name, '.config') ? ['page_title', 'share_title', 'share_image'] : [];
-		$response	= wpjam_try('apply_filters', 'wpjam_pre_json', [], $this, $this->name);
-		$response	+= ['errcode'=>0, 'current_user'=>wpjam_try('wpjam_get_current_user', $this->pull('auth'))]+$this->pick($attr);
+		if($this->grant && !class_exists('WPJAM_Grant')){
+			wpjam_required('grant', '该接口需要启用 Grant 鉴权扩展。');
+		}
+
+		$name	= $this->name;
+		$method	= $this->method ?: $_SERVER['REQUEST_METHOD'];
+		$attr	= $method != 'POST' && !str_ends_with($name, '.config') ? ['page_title', 'share_title', 'share_image'] : [];
+		$auth	= $this->pull('auth');
+		$user	= $auth !== 'application_password' ? $this->pull('current_user') : null;
+
+		$response	= wpjam_try('apply_filters', 'wpjam_pre_json', [], $this, $name);
+		$response	+= ['errcode'=>0, 'current_user'=>$user ?: wpjam_try('wpjam_get_current_user', $auth)]+$this->pick($attr);
 
 		if($this->modules){
-			$modules	= maybe_callback($this->modules, $this->name, $this->args);
+			$modules	= maybe_callback($this->modules, $name, $this->args);
 			$results	= array_map([static::class, 'parse_module'], wp_is_numeric_array($modules) ? $modules : [$modules]);
 		}elseif($this->callback){
-			$fields		= wpjam_try('maybe_callback', $this->fields ?: [], $this->name);
-			$data		= $this->fields ? ($fields ? wpjam_params($method, $fields) : []) : $this->args;
-			$results[]	= wpjam_try($this->pull('callback'), $data, $this->name);
+			$cb		= $this->pull('callback');
+			$lock	= $this->pull('lock');
+			$fields	= wpjam_try('maybe_callback', $this->fields ?: [], $name);
+			$data	= $this->fields ? ($fields ? wpjam_params($method, $fields) : []) : $this->args;
+			$args	= [$data, $name];
+
+			if(($allow = $this->allow) && !(is_string($allow) ? wpjam_can($allow) : $allow(...$args))){
+				wpjam_throw('access_denied', '无权访问该接口。', ['status'=>403]);
+			}
+
+			$results[]	= wpjam_lock((array)(is_callable($lock) && !is_scalar($lock) ? $lock(...$args) : $lock), $cb, ...$args);
 		}elseif($this->template){
 			$results[]	= is_file($this->template) ? include $this->template : '';
 		}else{
@@ -583,7 +589,7 @@ class WPJAM_JSON extends WPJAM_Register{
 			}
 		}
 
-		$response	= apply_filters('wpjam_json', $response, $this->args, $this->name);
+		$response	= apply_filters('wpjam_json', $response, $this->args, $name);
 
 		foreach($attr as $k){
 			if(($v = $response[$k] ?? '') || $k != 'share_image'){
@@ -614,16 +620,19 @@ class WPJAM_JSON extends WPJAM_Register{
 
 		$name	= wpjam_prefix($name, '-', 'mag.');	// 兼容
 		$name	= str_replace('/', '.', $name);
-
-		($user = wpjam_get_current_user()) && ($user_id = $user['user_id'] ?? '') && wp_set_current_user($user_id);
+		$user	= wpjam_get_current_user();
 
 		do_action('wpjam_api', wpjam_var('json', $name));
 
-		wpjam_send_json(wpjam_catch(self::get($name) ?: fn()=> wpjam_invalid('api', '接口未定义')));
+		if(($object = self::get($name))){
+			$object->current_user	= $user;
+		}
+
+		wpjam_send_json(wpjam_catch($object ?: fn()=> wpjam_invalid('api', '接口未定义')));
 	}
 
 	public static function get_defaults(){
-		return array_fill_keys(['post.list', 'post.calendar', 'post.get'], ['modules'=>[static::class, 'callback']])+[
+		return array_fill_keys(['post.list', 'post.calendar', 'post.get'], ['modules'=>[static::class, 'callback'], 'jsonp'=>false])+[
 			'media.upload'	=> ['modules'=>['type'=>'media']],
 			'site.config'	=> ['modules'=>['type'=>'config']],
 		];
@@ -823,16 +832,16 @@ class WPJAM_Option_Setting extends WPJAM_Register{
 
 		$submit	= $_POST['submit'] ?? '';
 		$reset	= $submit == 'reset';
-		$values	= $this->validate_by_fields(wpjam_params('data')) ?: [];
-		$fix	= is_network_admin() ? 'site_option' : 'option';
+		$data	= wpjam_fields($this->get_fields(false))->validate(wpjam_params('data'), $this->get_fields('args')) ?: [];
+		$fix	= $this->get_data('fix').'option';
 
 		if($this->option_type == 'array'){
-			$values	= wpjam_filter(array_merge([$this, 'get_'.$fix](), $reset ? array_map(fn()=> null, $values) : $values), '!null', true);
-			$values	= $reset ? $values : ($this->call_method('sanitize_callback', $values, $this->name) ?? $values);
+			$data	= wpjam_filter(array_merge([$this, 'get_'.$fix](), $reset ? array_map(fn()=> null, $data) : $data), '!null', true);
+			$data	= $reset ? $data : ($this->call_method('sanitize_callback', $data, $this->name) ?? $data);
 
-			($cb = $this->update_callback) ? wpjam_try($cb, $this->name, $values) : [$this, 'update_'.$fix]($values);
+			($cb = $this->update_callback) ? wpjam_try($cb, $this->name, $data) : [$this, 'update_'.$fix]($data);
 		}else{
-			wpjam_each($values, ...($reset ? ['delete_'.$fix, 'k'] : ['update_'.$fix, 'kv']));
+			wpjam_each($data, ...($reset ? ['delete_'.$fix, 'k'] : ['update_'.$fix, 'kv']));
 		}
 
 		if($errors = wpjam_filter(get_settings_errors(), ['type'=>['NOT IN'=>['updated', 'success', 'info']]])){
@@ -846,69 +855,67 @@ class WPJAM_Option_Setting extends WPJAM_Register{
 	}
 
 	public function __call($method, $args){
-		$parts	= explode(str_contains($method, '_by_') ? '_by_' : '_', $method);
-		$action	= array_shift($parts);
+		$parts	= explode('_', $method);
 		$type	= array_pop($parts);
 
-		if($type == 'fields'){
-			$fields	= $action == 'render' ? array_shift($args) : array_merge(...array_column($this->get_sections($action !== 'validate'), 'fields'));
-
-			return $action == 'get' ? $fields : wpjam_fields($fields, ['cache'=>true, 'value_callback'=>[$this, 'value_callback']])->$action(...$args);
-		}elseif($type == 'option' || $type == 'setting'){
-			$part	= $parts ? '_'.$parts[0] : '';
-
-			if($part != '_site'){
-				$blog_id	= $part == '_blog' ? array_shift($args) : $this->blog_id;
-				$part		= $blog_id && is_multisite() ? '_blog' : '';
-			}
-
-			$params	= $part == '_blog' ? [$blog_id] : [];
-
-			if($type == 'option'){
-				$args	= $action == 'update' ? [wpjam_if_error($args[0], [])] : [];
-				$res	= wpjam_call($action.$part.'_option', ...[...$params, $this->name, ...$args]);
-
-				return $action == 'get' ? (wpjam_if_error($res, []) ?: []) : $res;
-			}
-
-			$name	= $args[0] ?? null;
-			$data	= [$this, 'get'.$part.'_option'](...$params) ?: [];
-
-			if($action == 'get'){
-				if(is_array($name)){
-					return wpjam_fill(array_filter($name), fn($n)=> [$this, 'get'.$part.'_setting'](...[...$params, $n]));
-				}
-
-				$site_default	= $part != '_site' && is_multisite() && $this->site_default;
-
-				if(!$name){
-					return $data+($site_default ? $this->get_site_option() : []);
-				}
-
-				$value	= wpjam_if_error(wpjam_get(is_array($data) ? $data : [], $name), null);
-
-				if(is_null($value)){
-					if($site_default){
-						return $this->get_site_setting(...$args);
-					}
-
-					if(count($args) >= 2){
-						return $args[1];
-					}
-
-					if($this->field_default){
-						return wpjam_get(($this->_defaults ??= $this->get_defaults_by_fields()), $name);
-					}
-				}
-
-				return is_string($value) ? str_replace("\r\n", "\n", trim($value)) : $value;
-			}
-
-			return [$this, 'update'.$part.'_option'](...[...$params, ($action == 'update'
-				? wpjam_reduce(is_array($name) ? $name : [$name=>$args[1]], fn($c, $v, $n)=> wpjam_set($c, $n, $v), $data)
-				: wpjam_except($data, $name)
-			)]);
+		if(!in_array($type, ['option', 'setting'])){
+			return;
 		}
+		
+		$action	= array_shift($parts);
+		$part	= $parts ? '_'.$parts[0] : '';
+
+		if($part != '_site'){
+			$blog_id	= $part == '_blog' ? array_shift($args) : $this->blog_id;
+			$part		= $blog_id && is_multisite() ? '_blog' : '';
+		}
+
+		$params	= $part == '_blog' ? [$blog_id] : [];
+
+		if($type == 'option'){
+			$args	= $action == 'update' ? [wpjam_if_error($args[0], [])] : [];
+			$res	= wpjam_call($action.$part.'_option', ...[...$params, $this->name, ...$args]);
+
+			return $action == 'get' ? (wpjam_if_error($res, []) ?: []) : $res;
+		}
+
+		$name	= $args[0] ?? null;
+		$data	= [$this, 'get'.$part.'_option'](...$params) ?: [];
+
+		if($action == 'get'){
+			if(is_array($name)){
+				return wpjam_fill(array_filter($name), fn($n)=> [$this, 'get'.$part.'_setting'](...[...$params, $n]));
+			}
+
+			$site_default	= $part != '_site' && is_multisite() && $this->site_default;
+
+			if(!$name){
+				return $data+($site_default ? $this->get_site_option() : []);
+			}
+
+			$value	= wpjam_if_error(wpjam_get(is_array($data) ? $data : [], $name), null);
+
+			if(is_null($value)){
+				if($site_default){
+					return $this->get_site_setting(...$args);
+				}
+
+				if(count($args) >= 2){
+					return $args[1];
+				}
+
+				if($this->field_default){
+					return wpjam_get($this->get_fields('defaults'), $name);
+				}
+			}
+
+			return is_string($value) ? str_replace("\r\n", "\n", trim($value)) : $value;
+		}
+
+		return [$this, 'update'.$part.'_option'](...[...$params, ($action == 'update'
+			? wpjam_reduce(is_array($name) ? $name : [$name=>$args[1]], fn($c, $v, $n)=> wpjam_set($c, $n, $v), $data)
+			: wpjam_except($data, $name)
+		)]);
 	}
 
 	public function get_arg($key, $default=null, $callback=true){
@@ -965,6 +972,22 @@ class WPJAM_Option_Setting extends WPJAM_Register{
 		return $output === 'args' ? $args : ($this->get_sub(wpjam_join(':', $args)) ?: $this);
 	}
 
+	public function get_fields($all=true, $filter=true){
+		if($all === 'args'){
+			return ($this->option_type == 'array' ? ['data'=>$this->get_data()] : ['value_callback'=> fn($name)=> get_option($name, null)]);
+		}elseif($all === 'defaults'){
+			return $this->_defaults ??= wpjam_fields($this->get_fields())->get_defaults();
+		}
+
+		return array_merge([], ...array_column($this->get_sections($all, $filter), 'fields'));
+	}
+
+	public function get_data($output='data'){
+		$fix	= is_network_admin() ? 'site_' : '';
+
+		return $output === 'fix' ? $fix : $this->{'get_'.$fix.'setting'}();
+	}
+
 	protected function get_sections($all=false, $filter=true){
 		$sections	= $this->get_arg('sections');
 		$sections	= count($sections) == 1 ? array_map(fn($s)=> $s+['title'=>$this->title ?: ''], $sections) : $sections;
@@ -996,35 +1019,42 @@ class WPJAM_Option_Setting extends WPJAM_Register{
 		return self::register(md5(wpjam_serialize($args)), new static($this->name, $args+['type'=>'section']));
 	}
 
-	public function value_callback($name=''){
-		return $this->option_type == 'array' ? (is_network_admin() ? $this->get_site_setting($name) : $this->get_setting($name)) : get_option($name, null);
+	public function registered(){
+		if($this->field_hooks && $this->option_type == 'array'){
+			wpjam_fields($this->get_fields(false, false))->register('hooks', ['value_callback'=>fn($name)=> [$this, 'get_'.$this->get_data('fix').'setting']($name)]);
+		}
+
+		return $this;
 	}
 
 	public function render($page){
-		$nav	= $page->tab_slug ? '' : wpjam_tag('h2', ['nav-tab-wrapper', 'wp-clearfix']);
+		$secs	= $this->get_sections();
+		$nav	= $page->tab_slug || count($secs) <= 1 ? '' : wpjam_tag('h2', ['nav-tab-wrapper', 'wp-clearfix']);
 		$form	= wpjam_tag('form', ['method'=>'POST', 'id'=>'wpjam_option', 'novalidate']);
-		$tabs	= [];
 
-		foreach($this->get_sections() as $id => $sec){
-			$nav && $nav->append('a', ['class'=>'nav-tab', 'href'=>'#tab_'.$id, 'data'=>wpjam_pick($sec, ['show_if'])], $sec['title']);
+		foreach($secs as $id => $sec){
+			if($nav){
+				$nav->append('a', ['class'=>'nav-tab', 'href'=>'#tab_'.$id, 'data'=>wpjam_pick($sec, ['show_if'])], $sec['title']);
+			}
 
-			$tabs[]	= wpjam_tag($nav ? 'div' : '', ['id'=>'tab_'.$id, 'class'=>'tab'])->append([
+			$form->append(wpjam_tag($nav ? 'div' : '', ['id'=>'tab_'.$id, 'class'=>'tab'])->append([
 				[$nav ? 'h2' : 'h3', [], $sec['title']],
 				wpjam_ob($sec['callback'] ?? '', $sec),
 				wpautop($sec['summary'] ?? ''),
-				$this->render_fields($sec['fields'])
-			]);
+				wpjam_fields($sec['fields'])->render($this->get_fields('args'))
+			]));
 		}
 
-		$form->data('nonce', wp_create_nonce($this->option_group))->append([
-			...(count($tabs) == 1 ? [$tabs[0]->tag('')] : $tabs),
-			wpjam_tag('p', ['submit'])->append([
-				get_submit_button('', 'primary', 'save', false),
-				$this->reset ? get_submit_button('重置选项', 'secondary', 'reset', false) : ''
-			])
-		]);
+		return $form->data('nonce', wp_create_nonce($this->option_group))->append(wpjam_tag('p', ['submit'])->append([
+			get_submit_button('', 'primary', 'save', false),
+			$this->reset ? get_submit_button('重置选项', 'secondary', 'reset', false) : ''
+		]))->before($nav)->wrap($nav ? 'div' : '', ['tabs']);
+	}
 
-		return count($tabs) > 1 && $nav ? $form->before($nav)->wrap('div', ['tabs']) : $form;
+	public function prepare(){
+		return ($this->option_type === 'array' && ($fields = $this->get_fields()))
+		? wpjam_fields($fields)->prepare($this->get_fields('args'))
+		: $this->get_option();
 	}
 
 	public function page_load(){
@@ -1037,6 +1067,7 @@ class WPJAM_Option_Setting extends WPJAM_Register{
 	}
 
 	public static function create($name, $args){
+		$object	= self::get($name);
 		$args	= maybe_callback($args, $name)+[
 			'option_group'	=> $name,
 			'option_page'	=> $name,
@@ -1045,25 +1076,24 @@ class WPJAM_Option_Setting extends WPJAM_Register{
 			'ajax'			=> true
 		];
 
+		if(!$object && $args['option_type'] == 'array' && !doing_filter('sanitize_option_'.$name) && is_null(get_option($name, null))){
+			add_option($name, []);
+		}
+
 		if($sub = wpjam_pick($args, ['plugin_page', 'current_tab'])){
-			$rest	= wpjam_except($args, ['model', 'menu_page', 'admin_load', 'plugin_page', 'current_tab']);
-		}else{
-			$args	= ['primary'=>true]+$args;
+			$rest	= wpjam_except($args, ['model', 'menu_page', 'admin_load', 'plugin_page', 'current_tab', 'field_hooks']);
+			$object	= $object ? $object->update_args(wpjam_except($rest, 'title')) : self::register($name, $rest);
+
+			return $object->register_sub(wpjam_join(':', $sub), $args);
 		}
 
-		if($object = self::get($name)){
-			if(!$sub && $object->primary && trigger_error('option_setting'.'「'.$name.'」已经注册。'.var_export($args, true))){
-				return $object;
-			}
-
-			$object->update_args($sub ? wpjam_except($rest, 'title') : $args);
-		}else{
-			$args['option_type'] == 'array' && !doing_filter('sanitize_option_'.$name) && is_null(get_option($name, null)) && add_option($name, []);
-
-			$object	= self::register($name, $sub ? $rest : $args);
+		if($object && $object->primary && trigger_error('option_setting'.'「'.$name.'」已经注册。'.var_export($args, true))){
+			return $object;
 		}
 
-		return $sub ? $object->register_sub(wpjam_join(':', $sub), $args) : $object;
+		$args['primary']	= true;
+
+		return $object ? $object->update_args($args)->registered() : self::register($name, $args);
 	}
 
 	public static function get_instance($name, ...$args){
@@ -1227,7 +1257,7 @@ class WPJAM_Meta_Type extends WPJAM_Register{
 		? ($value && (!is_array($default) || $value != $default))
 		: (isset($value) && ((is_null($default) && ($value || is_numeric($value))) || (!is_null($default) && $value != $default)));
 
-		return $update ? $this->update_data($id, $key, $value) : $this->delete_data($id, $key);
+		return $update ? $this->update_data($id, wp_slash($key), wp_slash($value)) : $this->delete_data($id, wp_slash($key));
 	}
 
 	public function delete_by_mids($mids){
@@ -1295,7 +1325,7 @@ class WPJAM_Meta_Type extends WPJAM_Register{
 			foreach(get_post_types(['show_in_rest'=>true]) as $post_type){
 				foreach($this->get_options(['post_type'=>$post_type]) as $option){
 					if(wpjam_is_assoc_array($option->fields)){
-						wpjam_fields($option->fields)->register_meta($this->name, $post_type);
+						wpjam_fields($option->fields)->register('meta', $this->name, $post_type);
 					}
 				}
 			}
@@ -1309,7 +1339,7 @@ class WPJAM_Meta_Type extends WPJAM_Register{
 		$registered	??= get_registered_meta_keys($type)[$key] ?? null;
 
 		return $registered && array_key_exists('default', $registered) && $value === $registered['default']
-		? (delete_metadata($type, $id, $key) || true)
+		? (delete_metadata($type, $id, wp_slash($key)) || true)
 		: $check;
 	}
 
@@ -1350,31 +1380,28 @@ class WPJAM_Meta_Option extends WPJAM_Args{
 
 	public function __call($method, $args){
 		$cb	= $this->callback ?: $this->update_callback;
+		$id	= array_shift($args);
 
-		if($method == 'prepare' && $cb){
-			return [];
-		}
-
-		$id		= array_shift($args);
-		$fields	= maybe_callback($this->fields, $id, $this->name);
-
-		if($method == 'get_fields'){
-			return $fields;
-		}
-
-		$object	= wpjam_fields($fields, array_merge($this->get_args(), ['cache'=>true, 'id'=>$id]));
+		$fields		= $this->get_fields($id);
+		$object		= wpjam_fields($fields, ['cache'=>true]);
+		$context	= ['id'=>$id]+$this->get_args();
 
 		if($method == 'callback'){
-			$data	= wpjam_catch([$object, 'validate'], ...$args);
-
-			return wpjam_if_error($data, '') ? ($cb
+			return ($data = wpjam_try([$this, 'validate'], $id, ...$args))
+			? ($cb
 				? is_callable($cb) ? $cb($id, $data, $fields) : wpjam_invalid('callback')
 				: wpjam_update_metadata($this->meta_type, $id, $data, $object->get_defaults())
-			) : ($data ?: true);
+			) : true;
+		}elseif($method == 'validate'){
+			return $object->validate($args[0] ?? null, $context);
+		}elseif($method == 'prepare'){
+			return $cb ? [] : $object->prepare($context);
+		}elseif($method == 'render'){
+			echo wpautop($this->summary ?: '').$object->render(($args[0] ?? [])+$context);
 		}
+	}
 
-		$res	= $object->$method(...$args);
-
-		return $method == 'render' ? wpjam_echo(wpautop($this->summary ?: '').$res) : $res;
+	public function get_fields($id){
+		return maybe_callback($this->fields, $id, $this->name);
 	}
 }

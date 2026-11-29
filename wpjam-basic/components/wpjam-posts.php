@@ -12,11 +12,24 @@ class WPJAM_Basic_Posts{
 
 	public static function get_fields(){
 		return [
-			'excerpt'	=> ['title'=>'文章摘要',	'sep'=>'&emsp;',	'fields'=>['excerpt_optimization'	=> ['before'=>'未设时：', 'options'=>[
-				0	=> 'WordPress 默认方式截取',
-				1	=> ['label'=>'按照中文最优方式截取', 'fields'=>['excerpt_length'=>['before'=>'长度：', 'type'=>'number', 'class'=>'small-text', 'value'=>200, 'after'=>'中文算2个字节，英文算1个字节']]],
-				2	=> '直接不显示摘要'
-			]]]],
+			'excerpt'	=> ['title'=>'文章摘要',	'sep'=>'&emsp;',	'fields'=>['excerpt_optimization'=>[
+				'before'	=> '未设时：',
+				'options'	=> [
+					0	=> 'WordPress 默认方式截取',
+					1	=> ['label'=>'按照中文最优方式截取', 'fields'=>['excerpt_length'=>['before'=>'长度：', 'type'=>'number', 'class'=>'small-text', 'value'=>200, 'after'=>'中文算2个字节，英文算1个字节']]],
+					2	=> '直接不显示摘要'
+				],
+				'hooks'		=> function($value){
+					remove_filter('get_the_excerpt', 'wp_trim_excerpt');
+
+					if($value != 2){
+						remove_filter('the_excerpt', 'wp_filter_content_tags');
+						remove_filter('the_excerpt', 'shortcode_unautop');
+
+						wpjam_hook('get_the_excerpt', fn($text='', $post=null)=> $text ?: wpjam_get_post_excerpt($post, (self::get_setting('excerpt_length') ?: 200)), 9, 2);
+					}
+				}
+			]]],
 			'list'		=> ['title'=>'文章列表',	'fields'=>[
 				'support'	=> ['before'=>'支持：',	'sep'=>'&emsp;',	'type'=>'fields',	'fields'=>[
 					'post_list_ajax'			=> ['label'=>'全面 AJAX 操作',	'value'=>1],
@@ -30,12 +43,24 @@ class WPJAM_Basic_Posts{
 			]],
 			'other'		=> ['title'=>'功能优化',	'fields'=>[
 				'remove'	=> ['before'=>'移除：',	'sep'=>'&emsp;',	'type'=>'fields',	'fields'=>[
-					'remove_post_tag'		=> ['label'=>'移除文章标签功能'],
-					'remove_page_thumbnail'	=> ['label'=>'移除页面特色图片'],
+					'remove_post_tag'	=> [
+						'label'	=> '移除文章标签功能',
+						'hooks'	=> fn()=> add_action('init', fn()=> unregister_taxonomy_for_object_type('post_tag', 'post'))
+					],
+					'remove_page_thumbnail'	=> [
+						'label'	=> '移除页面特色图片',
+						'hooks'	=> fn()=> add_action('init', fn()=> remove_post_type_support('page', 'thumbnail'))
+					],
 				]],
 				'add'		=> ['before'=>'增强：',	'sep'=>'&emsp;',	'type'=>'fields',	'fields'=>[
-					'add_page_excerpt'	=> ['label'=>'增加页面摘要功能'],
-					'404_optimization'	=> ['label'=>'增强404页面跳转'],
+					'add_page_excerpt'	=> [
+						'label'	=> '增加页面摘要功能',
+						'hooks'	=> fn()=> add_action('init', fn()=> add_post_type_support('page', 'excerpt'))
+					],
+					'404_optimization'	=> [
+						'label'	=> '增强404页面跳转',
+						'hooks'	=> fn()=> add_filter('old_slug_redirect_post_id', fn($id)=> $id ?: self::find_by_name(get_query_var('name'), get_query_var('post_type')))
+					],
 				]]
 			]],
 		];
@@ -218,25 +243,6 @@ class WPJAM_Basic_Posts{
 			isset($pairs) && add_filter('wpjam_single_row', fn($row, $id)=> array_reduce($pairs, fn($c, $p)=> is_callable($p[1]) ? str_replace($p[0], $p[1]($id).$p[0], $c) : wpjam_preg_replace($p[0], $p[1], $c), $row), 10, 2);
 		}
 	}
-
-	public static function init(){
-		self::get_setting('remove_post_tag')		&& unregister_taxonomy_for_object_type('post_tag', 'post');
-		self::get_setting('remove_page_thumbnail')	&& remove_post_type_support('page', 'thumbnail');
-		self::get_setting('add_page_excerpt')		&& add_post_type_support('page', 'excerpt');
-
-		self::get_setting('404_optimization') && wpjam_hook('old_slug_redirect_post_id', fn($id)=> $id ?: self::find_by_name(get_query_var('name'), get_query_var('post_type')));
-
-		if(self::get_setting('excerpt_optimization')){
-			remove_filter('get_the_excerpt', 'wp_trim_excerpt');
-
-			if(self::get_setting('excerpt_optimization') != 2){
-				remove_filter('the_excerpt', 'wp_filter_content_tags');
-				remove_filter('the_excerpt', 'shortcode_unautop');
-
-				wpjam_hook('get_the_excerpt', fn($text='', $post=null)=> $text ?: wpjam_get_post_excerpt($post, (self::get_setting('excerpt_length') ?: 200)), 9, 2);
-			}
-		}
-	}
 }
 
 wpjam_register_option('wpjam-basic', [
@@ -244,6 +250,7 @@ wpjam_register_option('wpjam-basic', [
 	'plugin_page'	=> 'wpjam-posts',
 	'current_tab'	=> 'posts',
 	'site_default'	=> true,
+	'field_hooks'	=> true,
 	'model'			=> 'WPJAM_Basic_Posts',
 	'admin_load'	=> ['base'=>['edit', 'upload', 'post', 'edit-tags', 'term']],
 	'menu_page'		=> ['parent'=>'wpjam-basic', 'position'=>4, 'function'=>'tab', 'tabs'=>[

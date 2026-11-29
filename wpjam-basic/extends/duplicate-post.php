@@ -27,7 +27,7 @@ function wpjam_duplicate_post($post_id){
 	foreach(get_post_custom_keys($post_id) ?: [] as $key){
 		if($key == '_thumbnail_id' || ($key != 'views' && !is_protected_meta($key, 'post'))){
 			foreach(get_post_meta($post_id, $key) as $value){
-				add_post_meta($added, $key, $value, false);
+				add_post_meta($added, wp_slash($key), wp_slash($value), false);
 			}
 		}
 	}

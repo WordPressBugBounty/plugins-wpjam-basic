@@ -104,10 +104,6 @@ class WPJAM_List_Table extends WP_List_Table{
 		}elseif($this->mod($method, 'ob_get_')){
 			$result = wpjam_ob([$this, ($this->builtin && $method != 'single_row' ? 'builtin_' : '').$method], ...$args);
 
-			if($method === 'display' && $this->numberable && $this->offset){
-				$result = str_replace('<table class="wp-list-table ', '<table style="--offset:'.$this->offset.'" class="wp-list-table ', $result);
-			}
-
 			return $this->builtin && in_array($method, ['single_row', 'display']) ? $this->filter_table($result) : $result;
 		}elseif($this->mod($method, 'builtin_')){
 			return [$GLOBALS['wp_list_table'] ??= _get_list_table($this->builtin, ['screen'=>$this->screen]), $method](...$args);
@@ -152,8 +148,8 @@ class WPJAM_List_Table extends WP_List_Table{
 		}
 
 		if(!in_array($result['type'], ['form', 'append', 'redirect', 'move', 'up', 'down', ''])){
-			$this->prepare_items();
-
+			$resp	= $this->prepare_items();
+			$result	+= $type == 'query_items' && $resp ? $resp : [];
 			$result	= $this->response($result)+['params'=>$this->params, 'setting'=>$this->get_setting(), 'views'=>$this->ob_get_views()];
 			$result	+= $result['type'] == 'list' ? ['table'=>$this->ob_get_display()] : ['tablenav'=>wpjam_fill(['top', 'bottom'], [$this, 'ob_get_display_tablenav'])];
 		}
@@ -308,7 +304,7 @@ class WPJAM_List_Table extends WP_List_Table{
 		$fields = $this->searchable_fields;
 		$s		= $this->get_param('s');
 
-		return wpjam_pick($this, ['sortable', 'layout', 'left_key'])+[
+		return wpjam_pick($this, ['sortable', 'layout', 'left_key', 'async', 'query_result'])+[
 			'search'	=> $this->builtin || ($this->search ?? $fields) ? [
 				'columns'	=> wpjam_is_assoc_array($fields) ? wpjam_field(['key'=>'search_columns', 'show_option_all'=>'默认', 'value'=>$this->get_param('search_columns'), 'options'=>$fields]) : ''
 			]+($this->builtin ? ['term'=>$s] : ['box'=>$this->ob_get_search_box('搜索', 'wpjam')]) : false,
@@ -515,7 +511,9 @@ class WPJAM_List_Table extends WP_List_Table{
 			wp_die('无效的导出操作');
 		}
 
-		$this->builtin || wpjam_trap([$this, 'prepare_items'], fn($result)=> wpjam_admin('error', $result));
+		if(!$this->builtin && !$this->async){
+			$this->query_result	= wpjam_trap([$this, 'prepare_items'], fn($res)=> wpjam_admin('error', $res));
+		}
 	}
 
 	public function prepare_items(){
@@ -566,6 +564,7 @@ class WPJAM_List_Table extends WP_List_Table{
 				}
 
 				$total	= $res['total'] ?? null;
+				$resp	= array_filter(wpjam_pick($res, ['args', 'notice'])) ?: null;
 			}else{
 				$items	= $res;
 			}
@@ -574,10 +573,12 @@ class WPJAM_List_Table extends WP_List_Table{
 		}
 
 		$this->items	= $items;
+
+		return $resp ?? null;
 	}
 
 	protected function get_table_classes(){
-		return array_merge(array_diff(parent::get_table_classes(), ($this->fixed ? [] : ['fixed'])), $this->nowrap ? ['nowrap'] : [], $this->numberable ? ['numberable'] : []);
+		return array_merge(array_diff(parent::get_table_classes(), ($this->fixed ? [] : ['fixed'])), $this->nowrap ? ['nowrap'] : []);
 	}
 
 	protected function handle_row_actions($item, $column, $primary){
@@ -887,62 +888,53 @@ class WPJAM_List_Table_Action extends WPJAM_List_Table_Component{
 			$name	= 'move';
 		}
 
-		$bulk	= $args['bulk'];
-		$params	= [$this->parse_arg($args), $data];
-		$noid	= $this->overall;
+		$bulk	= $args['bulk'] ? 'bulk_' : '';
+		$add	= !$bulk && ($this->response == 'add' || $name == 'add');
+		$params	= $this->overall ? [$data] : [$this->parse_arg($args), $data];
 
-		if($cb = $args[($bulk ? 'bulk_' : '').'callback'] ?? ''){
-			if(!$noid && !$bulk && ($this->response == 'add' || $name == 'add') && !is_null($data)){
-				$result	= wpjam_get_reflection($cb, 'Parameters') ?: [];
-				$noid	= count($result) <= 1 || $result[0]->name == 'data';
-			}
+		if($cb = $args[$bulk.'callback'] ?? ''){
+			$ref	= wpjam_get_reflection($cb, 'Parameters') ?: [];
 
-			if($noid){
+			if($add && count($params) > 1 && !is_null($data) && (count($ref) <= 1 || $ref[0]->name == 'data')){
 				array_shift($params);
+			}else{
+				$params[]	= $args['submit'] ?: $this->name;
 			}
+		}else{
+			$m	= $bulk.$name;
+			$m	= $m == 'duplicate' && !$this->direct ? 'insert' : (['add'=>'insert', 'edit'=>'update'][$m] ?? $m);
+			$cb	= [$this->model, $m];
 
-			return $this->lock($name, ...$params) ?: (wpjam_trap($cb, ...[...$params, $args['submit'] ?: $this->name, 'throw']) ?? wp_die('「'.$this->title.'」的回调函数无效或没有正确返回'));
-		}
-
-		if($bulk){
-			if($this->lock($name, ...$params)){
-				return true;
+			if(count($params) > 1){
+				if(!$bulk && ($add || $m == 'insert')){
+					array_shift($params);
+				}elseif(method_exists($this->model, $m) && $this->direct && is_null($data)){
+					array_pop($params);
+				}
 			}
-
-			$cb	= [$this->model, 'bulk_'.$name];
-
-			if(method_exists(...$cb)){
-				return wpjam_try($cb, ...$params) ?? true;
-			}
-
-			return array_reduce($args['ids'], fn($c, $id)=> wpjam_merge($c, is_array($r = $this->callback(['id'=>$id, 'bulk'=>false]+$args)) ? $r : []), []) ?: true;
-		}
-
-		$m	= $name == 'duplicate' && !$this->direct ? 'insert' : (['add'=>'insert', 'edit'=>'update'][$name] ?? $name);
-		$cb	= [$this->model, $m];
-
-		if($noid || $m == 'insert' || $this->response == 'add'){
-			array_shift($params);
-		}elseif(method_exists(...$cb)){
-			if($this->direct && is_null($data)){
-				array_pop($params);
-			}
-		}elseif($this->meta_type || !method_exists($cb[0], '__callStatic')){
-			$cb[1]	= 'update_callback';
 
 			if(!method_exists(...$cb)){
-				$params	= [wpjam_admin('meta_type'), ...$params];
-				$cb		= $params[0] ? 'wpjam_update_metadata' : wp_die('「'.$cb[0].'->'.$name.'」未定义');
-			}
+				if($bulk){
+					return array_reduce($args['ids'], fn($c, $id)=> wpjam_merge($c, is_array($r = $this->callback(['id'=>$id, 'bulk'=>false]+$args)) ? $r : []), []) ?: true;
+				}
 
-			$params[]	= $args['fields']->get_defaults();
+				if(count($params) > 1 && ($this->meta_type || !method_exists($cb[0], '__callStatic'))){
+					$cb[1]	= 'update_callback';
+
+					if(!method_exists(...$cb)){
+						$params	= [wpjam_admin('meta_type'), ...$params];
+						$cb		= $params[0] ? 'wpjam_update_metadata' : wp_die('「'.$cb[0].'->'.$name.'」未定义');
+					}
+
+					$params[]	= $args['fields']->get_defaults();
+				}
+			}
 		}
 
-		return $this->lock($name, ...$params) ?: (wpjam_try($cb, ...$params) ?? true);
-	}
+		$lock	= $this->lock;	
+		$lock	= (array)(is_callable($lock) && !is_scalar($lock) ? $lock($name, ...$params) : $lock);
 
-	public function lock(...$params){
-		return $this->lock && wpjam_call($this->lock, ...$params);
+		return wpjam_lock($lock, $cb, ...$params) ?? (isset($ref) ? wp_die('「'.$this->title.'」的回调函数无效或没有正确返回') : true);
 	}
 
 	public function is_allowed($args=[]){

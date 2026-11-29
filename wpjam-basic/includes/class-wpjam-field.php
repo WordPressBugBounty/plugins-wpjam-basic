@@ -233,26 +233,6 @@ class WPJAM_Field extends WPJAM_Attr{
 		return $this->attr('_names', [...wpjam_names($pn), ...wpjam_names($this->name)])->attr('name', wpjam_names($this->_names));
 	}
 
-	public function runtime($key, ...$args){
-		if(try_prefix($key, '-', '_fields')){
-			if(!($set = $this->is('mu') ? $this->_item : $this)->is('fieldset')){
-				return $args ? $this : null;
-			}
-
-			$object	= $set->_fields;
-		}else{
-			$object	= $this;
-		}
-
-		if(!$args){
-			return $object->$key;
-		}
-
-		$object->$key = $args[0];
-
-		return $this;
-	}
-
 	public function is($type, $strict=false){
 		$type	= wp_parse_list($type);
 
@@ -266,7 +246,7 @@ class WPJAM_Field extends WPJAM_Attr{
 
 		$this->class = $tag->class ??= in_array($tag->type, ['text', 'url', 'email']) ? 'regular-text' : ($name == 'textarea' ? 'wide-text' : '');
 
-		return $tag->data($data)->add_class($name == 'fieldset' ? '' : 'field-key-'.$this->key)->remove_attr(['default', 'options', 'multiple', 'title', 'label', 'render', 'before', 'after', 'description', 'wrap_class', 'wrap_tag', 'show_option_none', 'option_all_value', 'option_none_value', 'direction', 'group', 'buttons', 'size', 'post_type', 'taxonomy', 'sep', 'fields', 'parse_required', 'show_if', 'show_in_rest', 'column', 'custom_input', 'max_items', 'min_items', 'unique_items', 'filterable', 'summarization']);
+		return $tag->data($data)->add_class($name == 'fieldset' ? '' : 'field-key-'.$this->key)->remove_attr(['default', 'options', 'multiple', 'title', 'label', 'render', 'before', 'after', 'description', 'wrap_class', 'wrap_tag', 'show_option_none', 'option_all_value', 'option_none_value', 'direction', 'group', 'buttons', 'size', 'post_type', 'taxonomy', 'sep', 'fields', 'parse_required', 'show_if', 'show_in_rest', 'column', 'custom_input', 'max_items', 'min_items', 'unique_items', 'filterable', 'summarization', 'hooks']);
 	}
 
 	public function schema(...$args){
@@ -396,11 +376,12 @@ class WPJAM_Field extends WPJAM_Attr{
 		}
 	}
 
-	public function validate($value, $type=''){
-		$mu	= $this->is('mu');
+	public function validate($value, ...$args){
+		$type	= is_array($args[0] ??= '') && $args[0] ? 'if_value' : $args[0];
+		$mu		= $this->is('mu');
 
 		if(!$mu && ($cb = $this->validate_callback) && wpjam_try($cb, $value) === false){
-			wpjam_invalid($type ?: 'value', [$this->key]);
+			wpjam_invalid($type, [$this->_title.'：'.var_export($value, true)]);
 		}
 
 		if($type == 'parameter' && $this->fieldset != 'flat'){
@@ -413,15 +394,15 @@ class WPJAM_Field extends WPJAM_Attr{
 			}
 		}
 
-		if($this->is('fieldset')){
-			$value	= $this->validate_by_fields($value, $type);
+		if($this->fieldset){
+			$value	= [$this, ($type == 'if_value' ? 'if_values' : 'validate').'_by_fields']($value, ...$args);
 
 			goto st;
 		}
 
 		if($mu){
 			$value	= array_values(wpjam_filter((array)$value, '!blank', true));
-			$value	= $type == 'if_value' ? $value : array_map(fn($v)=> $this->validate_by_item($v, $type), $value);
+			$value	= $type == 'if_value' ? $value : array_map(fn($v)=> $this->validate_by_item($v, ...$args), $value);
 		}else{
 			$custom	= $this->is('radio, select, checkbox') ? $this->custom_input() : [];
 			$value	= $this->multiple ? wpjam_diff((array)$value, $custom ? [$custom['by']] : []) : $value;
@@ -439,7 +420,7 @@ class WPJAM_Field extends WPJAM_Attr{
 			$value	= isset($value) ? $this->sanitize($value) : null;
 		}else{
 			if($this->required && is_blank($value)){	// 空值只需 required 验证
-				wpjam_throw(($type ?: 'value').'_required', [$this->_title]);
+				wpjam_required($type, [$this->_title]);
 			}
 
 			if($schema = $this->schema()){
@@ -453,7 +434,15 @@ class WPJAM_Field extends WPJAM_Attr{
 
 		st:
 
-		return (!$mu && ($cb = $this->sanitize_callback)) ? wpjam_try($cb, $value ?? '') : $value;
+		if(!$mu && ($cb = $this->sanitize_callback)){
+			$value	= wpjam_try($cb, $value ?? '');
+
+			if($this->required && ($type == 'parameter' ? is_null($value) : is_blank($value))){
+				wpjam_invalid($type, [$this->_title.'：'.var_export($value, true)], $type == 'parameter' ? ['status'=>400] : []);
+			}
+		}
+
+		return $value;
 	}
 
 	public function value_callback($args=[]){
@@ -461,36 +450,35 @@ class WPJAM_Field extends WPJAM_Attr{
 			return $this->value;
 		}
 
-		$cb	= $this->value_callback;
+		$cb		= array_filter($this->pick(['value_callback']));
+		$args	= $cb ? [$cb+wpjam_pick($args, ['id']), array_last($this->_names)] : [$args, $this->_names];
 
-		return wpjam_value_callback(
-			$cb ? ['value_callback'=>$cb]+wpjam_pick($args, ['id']) : $args,
-			$cb ? array_last($this->_names) : $this->_names
-		) ?? $this->value;
+		return wpjam_value_callback(...$args) ?? $this->value;
 	}
 
-	public function prepare(...$args){
-		if(is_array($args[1] ?? '')){
+	public function prepare($value, $schema=null){
+		if(is_array($schema)){
 			$rule	= [
-				'array'		=> ['is_array', fn($val)=> wpjam_map($val, fn($v)=> $this->prepare($v, $args[1]['items']))],
-				'object'	=> ['is_array', fn($val)=> wpjam_map($val, fn($v, $k)=> $this->prepare($v, ($args[1]['properties'][$k] ?? [])))],
+				'array'		=> ['is_array', fn($val)=> wpjam_map($val, fn($v)=> $this->prepare($v, $schema['items']))],
+				'object'	=> ['is_array', fn($val)=> wpjam_map($val, fn($v, $k)=> $this->prepare($v, ($schema['properties'][$k] ?? [])))],
 				'null'		=> ['is_blank', fn()=> null],
 				'integer'	=> ['is_numeric', 'intval'],
 				'number'	=> ['is_numeric', 'floatval'],
 				'string'	=> ['is_scalar', 'strval'],
 				'boolean'	=> [fn($v)=> is_scalar($v) || is_null($v), 'rest_sanitize_boolean']
-			][$args[1]['type']] ?? '';
+			][$schema['type'] ?? ''] ?? '';
 
-			return $rule && $rule[0]($args[0]) ? $rule[1]($args[0]) : $args[0];
+			return $rule && $rule[0]($value) ? $rule[1]($value) : $value;
 		}
 
-		$value	= !empty($args[1]) ? $args[0] : $this->value_callback($args[0]);
+		if($this->fieldset){
+			return array_reduce($this->fields, fn($c, $f)=> $f->show_in_rest === false ? $c : $f->pack($f->prepare($f->unpack($value)), $c), []);
+		}
+
 		$value	= $this->sanitize($value);
 
-		if($this->is('fieldset')){
-			return wpjam_filter($this->prepare_by_fields($value ?: [], 'value'), '!null');
-		}elseif($this->is('mu')){
-			return array_map(fn($v)=> $this->prepare_by_item($v, 'value'), $value ?: []);
+		if($this->is('mu')){
+			return array_map(fn($v)=> $this->prepare_by_item($v), $value ?: []);
 		}elseif($this->is('img, image, file')){
 			return wpjam_get_thumbnail($value, $this->size);
 		}
@@ -502,7 +490,23 @@ class WPJAM_Field extends WPJAM_Attr{
 		return ($schema ??= $this->schema()) ? wpjam_try('rest_sanitize_value_from_schema', ($schema['type'] == 'string' ? (string)$value : $value), $schema, $this->_title) : $value;
 	}
 
+	public function pack($value, $data=[]){
+		return $this->fieldset == 'flat' ? wpjam_merge($data, $value ?? []) : wpjam_set($data, $this->_names, $value);
+	}
+
+	public function unpack($data){
+		return $this->fieldset == 'flat' ? $data : wpjam_get($data ?: [], $this->_names);
+	}
+
 	public function wrap($tag='', $args=[]){
+		$archive	= $this->get_args();
+
+		if($parent = wpjam_pull($args, '@parent')){
+			$this->val($this->unpack($parent->value))
+				->attr(wpjam_fill(['id', 'key'], fn($k)=> $parent->$k.($parent->_mu ? '__i${i}__' : '__').$this->$k))
+				->init($parent->name.($parent->_mu ? '[i${i}]' : ''));
+		}
+
 		$field	= $this->render($args);
 		$sep	= $args['sep'] ?? '';
 		$for	= $this->is('view, mu, fieldset, img, uploader, radio, editor') || $this->multiple ? [] : ['for'=>$this->id];
@@ -548,7 +552,11 @@ class WPJAM_Field extends WPJAM_Attr{
 			$field->wrap($tag, ['id'=>$tag.'_'.$this->id, 'class'=>$class ?? '']);
 		}
 
-		return $field->data('show_if', $this->show_if())->add_class([$args['wrap_class'] ?? '', $this->wrap_class, $this->disabled, $this->readonly, ($this->is('hidden') ? 'hidden' : '')]);
+		$result = $field->data('show_if', $this->show_if())->add_class([$args['wrap_class'] ?? '', $this->wrap_class, $this->disabled, $this->readonly, ($this->is('hidden') ? 'hidden' : '')]);
+		
+		$this->args	= $archive;
+
+		return $result;
 	}
 
 	public function query_label($value){
@@ -569,10 +577,10 @@ class WPJAM_Field extends WPJAM_Attr{
 	}
 
 	public function render($args=[]){
-		$value	= $this->value = $this->value_callback($args);
+		$value	= $this->_mu ? $this->value : ($this->value = $this->value_callback($args));
 		$value	= $this->is('mu') ? array_values(wpjam_filter((array)$value, '!blank', true)) : $value;
 
-		if($this->is('fieldset, mu-fields, view')){
+		if($this->fieldset || $this->is('mu-fields, view')){
 			$data	= [];
 		}elseif($this->is('mu-img, img')){
 			$values	= wpjam_map((array)$value, fn($v)=> $v ? ['value'=>$v, 'url'=>wpjam_at(wpjam_get_thumbnail($v), '?', 0)] : '');
@@ -585,7 +593,7 @@ class WPJAM_Field extends WPJAM_Attr{
 		}
 
 		$data	+= $this->pick(['key', 'type', 'direction', 'filterable', 'summarization', 'tag_label']);
-		$data	+= array_filter(wpjam_fill(['schema', 'item_type', 'button_text'], fn($k)=> [$this, $k]()));
+		$data	+= array_filter(wpjam_fill(['item_type', 'button_text', ...($this->fieldset ? [] : ['schema'])], fn($k)=> [$this, $k]()));
 
 		if($this->render){
 			return wpjam_wrap($this->call('render', $args));
@@ -597,7 +605,7 @@ class WPJAM_Field extends WPJAM_Attr{
 			$tag	= $this->wrap_tag ?? ($this->show_if || isset($view) ? 'span' : '');
 
 			return wpjam_wrap($view ?? $value, $tag, $tag ? ['class'=>'field-key-'.$this->key, 'data'=>['value'=>$value, 'name'=>$this->name]] : []);
-		}elseif($this->is('fieldset')){
+		}elseif($this->fieldset){
 			$tag	= $this->wrap_tag;
 			$attr	= $this->_mu ? [] : array_filter(['class'=>$this->class, 'data'=>$this->data()]);
 			$field	= $this->render_by_fields([
@@ -611,14 +619,7 @@ class WPJAM_Field extends WPJAM_Attr{
 			return $field->wrap($tag ?: ($attr ? 'div' : ''), $attr)->add_class($this->group ? 'field-group' : '');
 		}elseif($this->is('mu')){
 			$class	= ['mu', $this->type, ($this->sortable !== false ? 'sortable' : '')];
-
-			if($this->is('mu-fields')){
-				$text	= wpjam_map([...$value, []], fn($v)=> $this->attr_by_item(['value'=>$v])->render());
-			}else{
-				$text	= $this->attr_by_item(['id'=>'', 'value'=>null, 'name'=>$this->name.'[]'])->render()->wrap('div');
-			}
-
-			$field	= wpjam_tag('div', $this->pick(['id', 'name'])+['class'=>$class])->append($text);
+			$field	= wpjam_tag('div', $this->pick(['id', 'name'])+['class'=>$class])->append($this->is('mu-fields') ? wpjam_map([...$value, []], fn($v)=> $this->val_by_item($v)->render($args)) : $this->attr_by_item(['id'=>'', 'value'=>null, 'name'=>$this->name.'[]'])->render()->wrap('div'));
 		}elseif($this->is('toggle')){
 			$field	= $this->el('input', ['value'=>1, 'type'=>'checkbox'])->after($this->label ?? $this->pull('description'));
 		}elseif($this->is('radio, select, checkbox, cascade')){
@@ -702,7 +703,7 @@ class WPJAM_Field extends WPJAM_Attr{
 			$field['type']		= 'mu-text';
 		}
 
-		return $field;
+		return in_array($field['type'], ['fieldset', 'fields']) ? $field : wpjam_except($field, 'fieldset');
 	}
 
 	public static function create($field, $key=''){
@@ -712,7 +713,11 @@ class WPJAM_Field extends WPJAM_Attr{
 		if($key && !is_numeric($key)){
 			return new WPJAM_Field(wpjam_fill(['id', 'name', 'key'], fn($k)=> ($field[$k] ?? '') ?: $key)+$field+([
 				'color'		=> ['data-alpha-enabled'=>wpjam_pull($field, 'alpha')],
-				'timestamp' => ['sanitize_callback'=> fn($v)=> $v ? (is_numeric($v) ? $v : wpjam_strtotime($v)) : '']
+				'timestamp' => ['sanitize_callback'=> fn($v)=> $v ? (is_numeric($v) ? $v : wpjam_strtotime($v)) : $v],
+				'date'		=> [
+					'validate_callback'	=> fn($v)=> is_blank($v) || wpjam_date('Y-m-d', $v),
+					'sanitize_callback'	=> fn($v)=> $v === '' && empty($field['required']) ? '' : wpjam_date('Y-m-d', $v)
+				]
 			][$field['type']] ?? []));
 		}
 
@@ -727,67 +732,49 @@ class WPJAM_Fields extends WPJAM_Attr{
 
 	public function __call($method, $args){
 		$data	= [];
+		$struct	= $this->struct;
+		$parent	= $this->parent;
 		$fields	= $this->mod($method, '_parts') ? wpjam_filter($this->fields, array_shift($args)) : $this->fields;
 
-		if(in_array($method, ['validate', 'prepare'])){
-			$values	= $args[0] ?? null;
-
-			[$args, $type]	= is_array($args[1] ??= []) ? [$args[1], $args[2] ?? ''] : [[], $args[1] ?? ''];
-
-			$args	+= $this->_args;
-
-			if($method == 'validate'){
-				$values	??= wpjam_params('post');
-				$parent	= $this->parent;
-				$prop	= $this->prop;
-
-				if($type == 'if_value'){
-					$pk	= $prop && !$parent->_mu ? $parent->key.'__' : '';
-				}else{
-					$if	= $parent ? (($parent->_mu ?: $parent)->runtime('_if') ?: []) : [];
-					$if	= ((!$if || $prop) ? ['values'=>$this->validate($values, $args, 'if_value')+($if['values'] ?? [])] : [])+$if+['show'=>true];
-				}
-			}
+		if($method == 'validate'){
+			$values	= $args[0] ?? wpjam_params('post');
+			$if		= $parent ? (($parent->_mu ?: $parent)->get_arg('_if') ?: []) : [];
+			$type	= is_string($args[1] ??= '') ? $args[1] : '';
+			$args	= $parent ? ($if['args'] ?? []) : (is_array($args[1]) ? $args[1] : [])+$this->_args;
+			$if		= (!$if || $struct ? ['values'=>$this->if_values($values, ['@struct'=>$struct]+$args)+($if['values'] ?? [])] : [])+$if+['show'=>true];
 		}
 
 		foreach($fields as $field){
-			$set	= $field->runtime('_fields_args', $args)->is('fieldset');
-			$flat	= $field->fieldset == 'flat';
-			$pack	= !$flat;
+			$set	= $field->fieldset;
+			$can	= !$field->disabled && !$field->readonly && !$field->is('view, button');
 
 			if($method == 'validate'){
-				$can	= !$field->disabled && !$field->readonly && !$field->is('view, button');
-				$value	= $flat ? $values : wpjam_get($values, $field->_names);
-
-				if($type == 'if_value'){
-					$value	= ($set || $can)
-					? wpjam_trap([$field, 'validate'], $value, $type, null)
-					: ($field->disabled ? null : $field->value_callback($args));
-
-					$value	= $set ? $value : [$pk.$field->key => $value];	// show_if 基于key
-					$pack	= false;
-				}else{
-					$show	= $can && $if['show'] && wpjam_match($if['values'], $field->show_if());
-					$value	= $can && ($flat || $show) ? $field->runtime('_if', ['show'=>$show]+$if)->validate($value, $type) : null;
-
-					if(!$can || (!$show && $prop)){
-						continue;
-					}
-				}
-			}elseif(method_exists($field, $method)){
-				if($method == 'prepare' && $field->show_in_rest === false){
+				if(!$can || (!($show = $if['show'] && wpjam_match($if['values'], $field->show_if())) && $struct)){
 					continue;
 				}
 
-				$value	= [$field, $method.($flat ? '_by_fields' : '')](...($method == 'prepare'
-					? [$type ? wpjam_get($values, $field->_names) : ($values ?? [])+$args, $type]
-					: $args
-				));
+				$value	= ($set == 'flat' || $show) ? $field->update_arg('_if', ['show'=>$show, 'args'=>$args]+$if)->validate($field->unpack($values), $type) : null;
+			}elseif($method == 'if_values'){
+				$value	= $set || $can ?  wpjam_trap([$field, 'validate'], $field->unpack($args[0]), $args[1], null) : ($field->disabled ? null : $field->value_callback(wpjam_except($args[1], '@struct')));
+
+				$pk		??= $struct && !$args[1]['@struct'] && !$parent->_mu ? $parent->key.'__' : '';
+				$data	= wpjam_merge($data, $set ? ($value ?? []) : [$pk.$field->key=>$value]);	// show_if 基于key
+
+				continue;
+			}elseif($method == 'prepare'){
+				if($field->show_in_rest === false){
+					continue;
+				}
+
+				$_args	??= ($args[0] ?? [])+$this->_args;
+				$value	= $set == 'flat' ? $field->prepare_by_fields($_args) : $field->prepare($field->value_callback($_args));
 			}elseif($method == 'get_defaults'){
-				$value	= $set ? [$field, $method.'_by_fields']() : ($field->disabled ? null : $field->value);
+				$value	= $set ? $field->get_defaults_by_fields() : ($field->disabled ? null : $field->value);
+			}else{
+				$value	= $field->$method(...$args);
 			}
 
-			$data	= $pack ? wpjam_set($data, $field->_names, $value) : wpjam_merge($data, ($value ?? []));
+			$data	= $field->pack($value, $data);
 		}
 
 		return $data;
@@ -796,19 +783,17 @@ class WPJAM_Fields extends WPJAM_Attr{
 	public function render($args=[]){
 		$data	= [];
 		$args	+= $this->_args;
-		$parent	= $this->parent;
-		$type	= $parent ? '' : (wpjam_pull($args, 'fields_type') ?? 'table');
+		$type	= ($parent = $this->parent) ? '' : (wpjam_pull($args, 'fields_type') ?? 'table');
 		$tag	= wpjam_pull($args, 'wrap_tag') ?? ['table'=>'tr', 'list'=>'li'][$type] ?? $type;
-		$args	+= ['sep'=>($tag == 'p' ? '<br />' : '')];
-		$pf		= $this->prop ? wpjam_fill(['id', 'key', 'name'], fn($k)=> $parent->$k.($k == 'name' ? ($parent->_mu ? '[i${i}]' : '') : '__'.($parent->_mu ? 'i${i}__' : ''))) : [];
+		$args	+= ['sep'=>($tag == 'p' ? '<br />' : '')]+($this->struct ? ['@parent'=>$parent] : []);
 
 		foreach($this->fields as $field){
-			if(!$parent || !$data || !$field->group || $field->group != $group){
-				$i		= ($i ?? -1)+1;
-				$group	= $field->group;
+			if(!$parent || !$data || !$field->group || $field->group != $g){
+				$i	= ($i ?? -1)+1;
+				$g	= $field->group;
 			}
 
-			$data[$i][] = $field->runtime('_fields_args', $this->_args)->sandbox(fn()=> ($pf ? $field->val(($parent->value ?: [])[$field->name] ?? null)->attr(wpjam_fill(['id', 'key'], fn($k)=> $pf[$k].$field->$k))->init($pf['name']) : $field)->wrap($tag, $args));
+			$data[$i][] = $field->wrap($tag, $args);
 		}
 
 		$data	= array_map(fn($g)=> count($g) > 1 ? wpjam_tag('div', ['field-group'], implode("\n", $g)) : $g[0], $data);
@@ -822,9 +807,7 @@ class WPJAM_Fields extends WPJAM_Attr{
 	}
 
 	public function form(...$args){
-		return $args && is_array($args[0])
-		? $this->wrap('form', ...$args)
-		: $this->render()->after([
+		return $args && is_array($args[0]) ? $this->wrap('form', ...$args) : $this->render()->after([
 			wp_nonce_field($args[1] ?? '', '_wpnonce', true, false),
 			wp_original_referer_field(false, 'previous'),
 			($args[2] ??= '') !== false ? get_submit_button($args[2]) : ''
@@ -839,7 +822,7 @@ class WPJAM_Fields extends WPJAM_Attr{
 			$item	= wpjam_tag('tr', wpjam_pick($args, ['class'])+['data'=>wpjam_pick($item, ['id'])])->append(wpjam_map($this->fields, fn($k)=> wpjam_tag('td', ['class'=>'column-'.$k], $item[$k] ?? ''), 'k'));
 		}
 
-		return wpjam_tag('table', ['class'=>array_merge(['widefat', 'striped'], isset($this->fields['no']) ? ['numberable'] : []), 'data'=>array_filter(wpjam_pick($args, ['foot']))])->append([
+		return wpjam_tag('table', ['class'=>['widefat', 'striped'], 'data'=>array_filter(wpjam_pick($args, ['foot']))])->append([
 			wpjam_tag('thead')->append(wpjam_tag('tr')->append(wpjam_map($this->fields, fn($v)=> wpjam_tag('th', ['data'=>$v->pick(['format', 'precision', 'conditional_styles'])], $v->title)))),
 			wpjam_tag('tbody')->append($items ?: wpjam_tag('tr', ['no-items'], '找不到'.array_first($this->fields)->title))
 		]);
@@ -849,70 +832,94 @@ class WPJAM_Fields extends WPJAM_Attr{
 		return ($this->processor ??= WPJAM_Processor::create($this->fields))->process($data, $args);
 	}
 
-	public function register_meta($type, $args=[]){
-		$nested	= [];
-		$args	= (is_array($args) ? $args : ['object_subtype'=>$args])+['single'=>true];
+	public function register($type, ...$args){
+		if($type === 'hooks'){
+			$args	= $args[0] ?? [];
+			$args	= $this->struct ? ['data'=>wpjam_value_callback($args, $this->parent->_names)] : $args;
+		}elseif($type === 'meta'){
+			$meta	= $args[0];
+			$args	= (is_array($args[1] ??= []) ? $args[1] : ['object_subtype'=>$args[1]])+['single'=>true];
+			$nested	= [];
+		}
 
 		foreach($this->fields as $field){
-			if($field->fieldset == 'flat'){
-				$field->register_meta_by_fields($type, $args);
-			}elseif($schema = $field->schema()){
-				$names	= $field->_names;
+			if($type === 'hooks'){
+				if($field->fieldset){
+					$field->register_by_fields('hooks', $args);
+				}elseif(($value = wpjam_value_callback($args, $field->_names)) && is_array($hooks = maybe_callback($field->hooks, $value))){
+					wpjam_hooks(array_is_list($hooks) && count($hooks) > 1 && is_string($hooks[0]) ? [$hooks] : $hooks);
+				}
+			}elseif($type === 'meta'){
+				if($field->fieldset == 'flat'){
+					$field->register_by_fields('meta', $meta, $args);
+				}elseif($schema = $field->schema()){
+					$names	= $field->_names;
 
-				if(count($names) > 1){
-					$temp	= &$nested;
+					if(count($names) > 1){
+						$temp	= &$nested;
 
-					while($n = array_shift($names)){
-						if(empty($names)){
-							$temp[$n]	= $schema;
-						}else{
-							$temp[$n]	??= ['type'=>'object', 'properties'=>[]];
-							$temp		= &$temp[$n]['properties'];
+						while($n = array_shift($names)){
+							if(empty($names)){
+								$temp[$n]	= $schema;
+							}else{
+								$temp[$n]	??= ['type'=>'object', 'properties'=>[]];
+								$temp		= &$temp[$n]['properties'];
+							}
 						}
-					}
-				}else{
-					$default	= $field->get_arg('show_in_rest.default') ?? $field->default;
-					$default	= wpjam_then(rest_validate_value_from_schema($default, $schema), ['default'=>$default], []);
+					}else{
+						$default	= $field->get_arg('show_in_rest.default') ?? $field->default;
+						$default	= wpjam_then(rest_validate_value_from_schema($default, $schema), ['default'=>$default], []);
 
-					register_meta($type, $names[0], $args+$default+[
-						'type'				=> $schema['type'],
-						'show_in_rest'		=> ['schema'=>$schema],
-						'sanitize_callback'	=> fn($value)=> $field->validate($value)
-					]);
+						register_meta($meta, $names[0], $args+$default+[
+							'type'				=> $schema['type'],
+							'show_in_rest'		=> ['schema'=>$schema],
+							'sanitize_callback'	=> fn($value)=> $field->validate($value)
+						]);
+					}
 				}
 			}
 		}
 
-		wpjam_each($nested, fn($v, $k)=> register_meta($type, $k, $args+[
-			'type'				=> 'object',
-			'show_in_rest'		=> ['schema'=>$v],
-			'sanitize_callback'	=> fn($value)=> wpjam_filter($this->validate_parts(fn($v)=> $v->_names[0] === $k, [$k => $value])[$k], '!null', true)
-		]));
+		if($type == 'meta' && $nested){
+			wpjam_each($nested, fn($v, $k)=> register_meta($meta, $k, $args+[
+				'type'				=> 'object',
+				'show_in_rest'		=> ['schema'=>$v],
+				'sanitize_callback'	=> fn($value)=> wpjam_filter($this->validate_parts(fn($v)=> $v->_names[0] === $k, [$k => $value])[$k], '!null', true)
+			]));
+		}
 	}
 
 	public function to_block(){
 		$data	= [];
 
 		foreach($this->fields as $field){
-			$schema	= $field->schema();
-			$set	= $field->is('fieldset');
-
-			if(!$schema || ($set && !$schema['properties'])){
-				continue;
+			if($field->fieldset){
+				if(!($subs = $field->to_block_by_fields())){
+					continue;
+				}
+			}else{
+				if(!($schema = $field->schema())){
+					continue;
+				}
 			}
 
 			$block	= $field->pick(['name', 'min', 'max', 'step', 'rows', 'placeholder'])+array_filter([
 				'options'	=> $field->options ? $field->options(false) : [],
 				'multiple'	=> $field->is('mu') || $field->multiple,
 				'label'		=> $field->title ?? $field->label ?? null,
-				'help'		=> $field->description ?? null
-			]+($set ? [] : ['schema'=>$schema])+wpjam_fill(['show_if', 'item_type', 'button_text'], fn($k)=> [$field, $k]()));
+				'help'		=> $field->description ?? null,
+				'schema'	=> $schema ?? ''
+			]+wpjam_fill(['show_if', 'item_type', 'button_text'], fn($k)=> [$field, $k]()));
 
-			$field	= $field->is('mu') ? $field->_item : $field;
+			if($field->is('mu')){
+				$field	= $field->_item;
+				$subs	= $field->to_block_by_fields();
+			}
+
 			$comp	= $field->type;
 
 			if($field->is('fieldset')){
-				$block	+= $field->pick(['fieldset', 'direction'])+['fields'=>$field->to_block_by_fields()];
+				$block	+= $field->pick(['fieldset', 'direction'])+['fields'=>$subs];
 			}elseif($field->is('image, img')){
 				$comp	= 'Media';
 			}elseif($field->is('uploader')){
@@ -938,21 +945,21 @@ class WPJAM_Fields extends WPJAM_Attr{
 	}
 
 	public static function create($fields, $parent=null){
-		$prop	= $parent && $parent->fieldset == 'object';
-		$attr	= ['_prop'=>$prop]+wpjam_pick($parent ?: [], ['readonly', 'disabled']);
-		$object	= new self(['parent'=>$parent, 'prop'=>$prop, 'fields'=>[], '_args'=>[]]);
+		$struct	= $parent && $parent->fieldset == 'object';
+		$attr	= ['_prop'=>$struct]+wpjam_pick($parent ?: [], ['readonly', 'disabled']);
+		$object	= new self(['parent'=>$parent, 'struct'=>$struct, 'fields'=>[], '_args'=>[]]);
 
 		foreach(self::parse($fields) as $key => $field){
 			if($field = WPJAM_Field::create($attr+$field, $key)){
-				if($prop && (count($field->_names) > 1 || $field->is('fieldset'))){
-					trigger_error($parent->_title.'子字段不允许'.($field->is('fieldset') ? $field->type : '[]模式').':'.$field->name); continue;
+				if($struct && (count($field->_names) > 1 || $field->fieldset)){
+					trigger_error($parent->_title.'子字段不允许'.($field->fieldset ? $field->type : '[]模式').':'.$field->name); continue;
 				}
 
 				$object->add($field);
 			}
 		}
 
-		return $object->fields || !$prop ? $object : wp_die($parent->_title.'fields不能为空');
+		return $object->fields || !$struct ? $object : wp_die($parent->_title.'fields不能为空');
 	}
 
 	public static function parse($fields, $parent=null, $expand=false){
@@ -1118,21 +1125,41 @@ class WPJAM_Processor extends WPJAM_Args{
 		$filter = $args['filter'] ?? [];
 		$vars	= wpjam_entry($args['vars'] ?? []);
 
-		if($groupby	= isset($args['groupby']) && $args['groupby'] !== false ? (array)$args['groupby'] : ''){
-			$columns	= wpjam_pull($groupby, 'columns') ?: [];
-			$groupby	= $groupby['fields'] ?? $groupby;
-			$columns	= array_fill_keys($columns, true)+array_fill_keys($groupby, true);
+		if($groupby = isset($args['groupby']) && $args['groupby'] !== false ? (array)$args['groupby'] : false){
+			$g_columns	= wpjam_pull($groupby, 'columns') ?: [];
+			$g_cb		= wpjam_pull($groupby, 'callback');
+			$groupby	= $g_cb ?: ($groupby['field'] ?? $groupby[0] ?? false);
+
+			if($groupby !== false){
+				$g_columns	= array_fill_keys($g_columns, true)+[$groupby=>true];
+			}
 		}
 
-		if(!$groupby){
+		if($groupby === false){
 			$avg	= $args['avg'] ?? false;
 			$sum	= $args['sum'] ?? [];
 			$acc	= $stage === 'post' ? ($args['acc'] ?? null) : (is_array($sum) || is_array($avg) ? [] : false);
+			$to_ps	= $stage !== 'post' && is_array($acc) && $this->formulas['post'];
+			$board	= is_array($args['dashboard']['fields'] ?? null) ? [] : false;
+
+			if(!$to_ps){
+				if(is_array($board)){
+					$args['dashboard']	+= ['columns'=>[], 'item'=>[]];	
+				}
+
+				if(($orderby = $args['orderby'] ?? false) !== false){
+					$s_cb	= !is_scalar($orderby) && is_callable($orderby) ? $orderby : '';
+					$sort	= [];
+				}
+			}
+
+			$preserve_keys	= $to_ps || ($args['preserve_keys'] ?? true);
+			$collect		= fn(&$items, $v, $k)=> $preserve_keys ? ($items[$k] = array_filter($v)) : ($items[] = array_filter($v));
 		}
 
 		$i		= 0;
 		$items	= [];
-		$packed	= is_array($data) && isset($data['items'], $data['columns']);
+		$packed	= $stage === 'row' && is_array($data) && isset($data['items'], $data['columns']);
 
 		foreach($packed ? $data['items'] : $data as $k => $item){
 			if($packed){
@@ -1141,8 +1168,14 @@ class WPJAM_Processor extends WPJAM_Args{
 			}
 
 			if($stage === 'row' && $calc === 'row'){
-				$cb 	??= $args['item_callback'] ?? '';
-				$item	= $cb ? $cb($item, $k) : $item;
+				if($cb ??= $args['item_callback'] ?? ''){
+					$item	= $cb($item, $k, $args['item_args'] ?? []);
+
+					if(is_null($item)){
+						continue;
+					}
+				}
+
 				$item	= $this->prepare($item);
 			}
 
@@ -1155,14 +1188,27 @@ class WPJAM_Processor extends WPJAM_Args{
 				continue;
 			}
 
-			if($groupby){
-				$g	= array_map(fn($gf)=> $item[$gf] ??= '', $groupby);
-				$g	= count($g) > 1 ? serialize($g) : $g[0];
+			if($groupby !== false){
+				$g	= $g_cb ? $g_cb($item, $i) : ($item[$groupby] ?? '');
 
-				$items[$g]	??= array_intersect_key($item, $columns);
+				if(is_null($g)){
+					continue;
+				}
+
+				$items[$g]	??= array_intersect_key($item, $g_columns);
 				$acc		= &$items[$g];
 			}else{
-				$items[$k]	= $item;
+				$collect($items, $item, $k);
+
+				if(!$to_ps){
+					if(is_array($board) && ($board_item = array_filter(wpjam_map($args['dashboard']['fields'], fn($f)=> $item[$f] ?? 0)))){
+						$collect($board, $args['dashboard']['item']+wpjam_map($args['dashboard']['columns'], fn($f)=> $item[$f] ?? '')+$board_item, $k);
+					}
+
+					if($orderby !== false){
+						$sort[]	= $s_cb ? $s_cb($item) : ($item[$orderby] ?? 0);
+					}
+				}
 			}
 
 			if(is_array($acc) && $this->summable[$stage]){
@@ -1174,7 +1220,7 @@ class WPJAM_Processor extends WPJAM_Args{
 			}
 		}
 
-		if($groupby){
+		if($groupby !== false){
 			return $this->process($items, ['stage'=>'row', 'calc'=>'group', 'vars'=>$vars, 'groupby'=>false, 'filter'=>($args['having'] ?? [])]+$args);
 		}
 
@@ -1188,41 +1234,40 @@ class WPJAM_Processor extends WPJAM_Args{
 				$vars['@avg']	= $avg = $this->calc(array_map(fn($v)=> $v/$total, wpjam_filter($acc, 'is_numeric')), ['@key'=>'@avg']+$vars, $stage)+$avg;
 			}
 
-			if($stage !== 'post' && $this->formulas['post']){
+			if($to_ps){
 				return $this->process($items, ['stage'=>'post', 'calc'=>'post', 'acc'=>$acc, 'vars'=>$vars, 'filter'=>false]+$args);
 			}
 		}
 
-		$sum	= is_array($sum) ? $acc+$sum : false;
-		$items	= ($args['orderby'] ?? '') ? wpjam_sort($items, $args['orderby'], $args['order'] ?? '') : $items;
+		if($total > 1 && $orderby !== false){
+			$order	= strtolower($args['order'] ?? '') === 'asc' ? SORT_ASC : SORT_DESC;
+			$sort	= [$sort, $order, SORT_NUMERIC, range(0, $total-1), SORT_ASC, SORT_NUMERIC, &$items];
+
+			if($preserve_keys){
+				$keys	= array_keys($items);
+				$sort[]	= &$keys;
+			}
+
+			array_multisort(...$sort);
+
+			$items	= $preserve_keys ? array_combine($keys, $items) : $items;
+		}
+
+		$res	= ['sum'=>is_array($sum) ? $acc+$sum : false, 'avg'=>$avg, 'items'=>$items, 'dashboard'=>$board];
+		$chart	= $args['chart'] ?? '';
+		$chart	= $chart ? array_map(fn($v)=> $this->chart($v, ['acc'=>$acc]+$res), isset($chart['type']) ? ['chart'=>$chart] : $chart) : '';
 		$number	= (int)($args['number'] ?? 0);
 		$offset	= (int)($args['offset'] ?? 0);
-		$res	= ['sum'=>$sum, 'avg'=>$avg, 'items'=>$items];
+		$items	= $number > 0 && ($offset || $total > $number) ? array_slice($items, $offset, $number, $preserve_keys) : $items;
+		$res 	= ['total'=>$total, 'items'=>$items]+array_filter($res+['chart'=>$chart], 'is_array');
 
-		if($chart = $args['chart'] ?? false){
-			$chart	= isset($chart['type']) ? ['chart'=>$chart] : $chart;
-
-			foreach($chart as $ck => &$cv){
-				$c_type	= $cv['type'];
-				$c_args	= $cv['args'] ?? [];
-				$c_data	= $res[($cv['source'] ?? 'items')] ?? $items;
-
-				if($c_type === 'donut'){
-					$c_args['total']	??= is_null($k = wpjam_at($c_args['fields'] ?? [], 1, 'key')) ? 0 : ($acc[$k] ?? 0);
-
-					$c_data	= wpjam_sort($c_data, 'ar');
-					$c_num	= 10;
-				}else{
-					$c_num	= $c_type === 'bar' ? 30 : null;
-				}
-
-				$cv	= ['title'=>$cv['title'] ?? '', 'args'=>[$c_type, array_slice($c_data, 0, $c_num), $c_args]];
+		foreach(['items', 'dashboard'] as $k){
+			if(isset($res[$k]) && is_array($dict = wpjam_get($args, [...($k === 'items' ? []: [$k]), 'columnar']))){
+				$res[$k]	= wpjam_columnar($res[$k], $dict);
 			}
 		}
 
-		$items	= $number > 0 && ($offset || $total > $number) ? array_slice($items, $offset, $number) : $items;
-
-		return ['total'=>$total, 'items'=>$items]+array_filter($res+['chart'=>$chart], 'is_array');
+		return $res;
 	}
 
 	public function calc($item, $vars=[], $type='row'){
@@ -1251,6 +1296,23 @@ class WPJAM_Processor extends WPJAM_Args{
 
 	public function sum($items, $args=[]){
 		return $items ? $this->process($items, ['sum'=>[]]+$args)['sum'] : [];
+	}
+
+	public function chart($chart, $res){
+		$type	= $chart['type'];
+		$args	= $chart['args'] ?? [];
+		$data	= $res[($chart['source'] ?? 'items')] ?? $res['items'];
+
+		if($type === 'donut'){
+			$args['total']	??= is_null($k = wpjam_at($args['fields'] ?? [], 1, 'key')) ? 0 : ($res['acc'][$k] ?? 0);
+
+			$data	= wpjam_sort($data, 'ar');
+			$num	= 10;
+		}else{
+			$num	= $type === 'bar' ? 30 : null;
+		}
+
+		return ['title'=>$chart['title'] ?? '', 'args'=>[$type, array_slice($data, 0, $num), $args]];
 	}
 
 	public static function create($fields, $vars=[]){

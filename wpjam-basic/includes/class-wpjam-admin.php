@@ -495,6 +495,10 @@ class WPJAM_Plugin_Page extends WPJAM_Args{
 				str_starts_with($slug, $GLOBALS['pagenow']) && array_all(wp_parse_args(parse_url($slug, PHP_URL_QUERY)), fn($v, $k)=> $v == ($_GET[$k] ?? '')) && wpjam_hook('parent_file', $parent ?: $slug);
 			}
 
+			if(wp_doing_ajax() && !current_user_can($this->capability)){
+				wp_die('access_denied');
+			}
+
 			$object	= $this->is_current() && ($parent || (!$parent && !$this->subs)) ? wpjam_admin('plugin_page', wp_clone($this)) : null;
 			$args	= wpjam_add_at([$this->page_title, $this->menu_title, $this->capability, $slug, ($object ? [$object, 'render'] : ($cb ?? null)), $this->position], $parent ? 0 : -1, $parent ?: ($this->icon ? wpjam_prefix($this->icon, 'dashicons-') : ''));
 
@@ -752,7 +756,7 @@ class WPJAM_Page_Action extends WPJAM_Args{
 		if($this->is_allowed()){
 			$text	= $this->update_args(wpjam_except($args, 'data'))->button_text ?? '保存';
 
-			return wpjam_tag(($this->tag ?: 'a'), $this->pick(['style', 'class'])+[
+			return wpjam_tag(($this->tag ?: 'a'), $this->pick(['style', 'class', 'hidden'])+[
 				'class'	=> 'button-primary large',
 				'title'	=> $this->page_title ?: $text,
 				'data'	=> $this->get_attr($args)+$this->pick(['direct', 'confirm'])+['title'=>$this->page_title ?: $this->button_text]
@@ -872,9 +876,7 @@ class WPJAM_Chart extends WPJAM_Args{
 
 		if($format = $this->show_date_type){
 			$options	= $this->get_options();
-			$options	= wpjam_array(is_array($format) ? wpjam_pick($options, [...$format, 'day']) : $options, ['@key'=>'$format', '@value'=>['$concat'=>['按', '$unit']]]);
-
-			$fields		+= ['date_format'=>['type'=>'select', 'options'=>$options]];
+			$fields		+= ['date_format'=>['type'=>'select', 'options'=>wpjam_array(is_array($format) ? wpjam_pick($options, [...$format, 'day']) : $options, fn($k, $v)=> [$v['format'], $v])]];
 		}
 
 		$fields	+= $comp ? ['compare_set'=>['sep'=>' ', 'class'=>'chart-compare', 'show_if'=>$comp, 'fields'=>[
@@ -891,11 +893,11 @@ class WPJAM_Chart extends WPJAM_Args{
 
 	protected function get_options(){
 		return [
-			'month'		=> ['unit'=>'月',	'format'=>'%Y-%m',			'step'=>'first day of next month'],
-			'day'		=> ['unit'=>'天',	'format'=>'%Y-%m-%d',		'step'=>'+1 day'],
-			'week'		=> ['unit'=>'周',	'format'=>'%Y-%U',			'step'=>'+1 day'],
-			'hour'		=> ['unit'=>'小时',	'format'=>'%Y-%m-%d %H:00',	'step'=>'+1 hour'],
-			'minute'	=> ['unit'=>'分钟',	'format'=>'%Y-%m-%d %H:%i',	'step'=>'+1 minute']
+			'month'		=> ['label'=>'月',	'format'=>'%Y-%m',			'step'=>'first day of next month',	'min_days'=>45],
+			'day'		=> ['label'=>'天',	'format'=>'%Y-%m-%d',		'step'=>'+1 day'],
+			'week'		=> ['label'=>'周',	'format'=>'%Y-%U',			'step'=>'+1 day',		'min_days'=>12],
+			'hour'		=> ['label'=>'小时',	'format'=>'%Y-%m-%d %H:00',	'step'=>'+1 hour',		'max_days'=>10],
+			'minute'	=> ['label'=>'分钟',	'format'=>'%Y-%m-%d %H:%i',	'step'=>'+1 minute',	'max_days'=>10]
 		];
 	}
 
@@ -952,15 +954,25 @@ class WPJAM_Chart extends WPJAM_Args{
 				]));
 
 				$data	= $fields->process($items, [
-					'sum'			=> $total !== false ? ['no'=>'#', $label=>'所有', $count=>($total === true ? 0 : $total), 'rate'=>1] : false,
+					'sum'	=> $total !== false ? ['no'=>'#', $label=>'所有', $count=>($total === true ? 0 : $total), 'rate'=>1] : false,
+
 					'item_callback'	=> fn($v, $k)=> wpjam_pick((is_array($v) ? $v : [$count=>$v])+[$count=>0, $label=>$k], [$label, $count])
 				]);
 
-				return wpjam_tag('canvas')->wrap('div', ['data'=>['chart'=>[
-					'type'		=> 'doughnut',
-					'data'		=> ['labels'=>array_column($data['items'], $label), 'datasets'=>[['data'=>array_column($data['items'], $count)]]],
-					'options'	=> wpjam_set($options, 'plugins[legend]', $args['legend'] ?? ['display'=>true, 'align'=>'start'])
-				]]])->after($fields->table(array_merge($data['items'], $total ? [$data['sum']] : [])))->wrap('div', ['donut-chart-wrap']);
+				$legend	= $args['legend'] ?? ['display'=>true, 'align'=>'start'];
+				$display= is_array($legend) ? ($legend['display'] ?? false) : $legend;
+				$width	= $args['width'] ?? ($display ? 0 : 180);
+				$items	= $data['items'];
+
+				return wpjam_tag('canvas')->wrap('div', [
+					'class'	=> 'wpjam-chart',
+					'style'	=> $width ? ['width'=>$width.'px'] : [],
+					'data'	=> ['chart'=>[
+						'type'		=> 'doughnut',
+						'data'		=> ['labels'=>array_column($items, $label), 'datasets'=>[['data'=>array_column($items, $count)]]],
+						'options'	=> wpjam_set($options, 'plugins[legend]', $legend)+['aspectRatio'=>$display ? 0.8 : 1]
+					]
+				]])->after($fields->table(array_merge($items, $total ? [$data['sum']] : [])))->wrap('div', ['wpjam-chart-wrap']);
 			}
 
 			if($type === 'compare'){
@@ -1026,11 +1038,14 @@ class WPJAM_Chart extends WPJAM_Args{
 				}
 			}
 
-			return wpjam_tag('canvas')->wrap('div', ['data'=>['chart'=>[
-				'type'		=> $type,
-				'data'		=> ['labels'=>$labels, 'datasets'=>array_values($datasets)],
-				'options'	=> wpjam_set($options, ['plugins[xLabel][text]'=>$title, 'scales[y][beginAtZero]'=>true])
-			]]]);
+			return wpjam_tag('canvas')->wrap('div', [
+				'class'	=> 'wpjam-chart',
+				'data'	=> ['chart'=>[
+					'type'		=> $type,
+					'data'		=> ['labels'=>$labels, 'datasets'=>array_values($datasets)],
+					'options'	=> wpjam_set($options, ['plugins[xLabel][text]'=>$title, 'scales[y][beginAtZero]'=>true])+['aspectRatio'=>3]
+				]
+			]]);
 		}
 
 		$chart	= $this->chart ?: [];

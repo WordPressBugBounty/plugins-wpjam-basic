@@ -1082,7 +1082,17 @@ class WPJAM_Items extends WPJAM_Args{
 
 				if(!isset($res)){
 					if(isset($map[$method]) && array_all($keys, fn($k)=> $this->$k)){
-						$res	= ($map[$method])(...[...array_values(wpjam_pick($this, $keys)), ...$args]);
+						$args	= [...array_values(wpjam_pick($this, $keys)), ...$args];
+
+						if($type == 'meta' && $method != 'get_items'){
+							foreach([2, 3] as $i){
+								if(isset($args[$i])){
+									$args[$i]	= wp_slash($args[$i]);
+								}
+							}
+						}
+
+						$res	= ($map[$method])(...$args);
 
 						if($type == 'meta' && $method == 'get_items'){
 							$this->pre_value	= $res;

@@ -207,7 +207,7 @@ class WPJAM_CDN{
 			$file && file_exists($file) && ($cb = include $file) && is_callable($cb) && add_filter('wpjam_thumbnail', $cb, 10, 2);
 
 			self::get_setting('no_subsizes', 1) && wpjam_hooks([
-				['wp_calculate_image_srcset_meta',		[]],
+				['wp_calculate_image_srcset_meta',		'__return_empty_array'],
 				['embed_thumbnail_image_size',			'160x120'],
 				['intermediate_image_sizes_advanced',	fn($sizes)=> wpjam_pick($sizes, ['full'])],
 				['wp_get_attachment_metadata',			[self::class, 'filter_metadata'], 10, 2],
