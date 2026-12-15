@@ -923,7 +923,7 @@ function wpjam_map($arr, $cb, $args=[]){
 }
 
 function wpjam_each($arr, $cb, $mode=''){
-	foreach($arr ?: [] as $k => $v){
+	foreach((array)($arr ?: []) as $k => $v){
 		$cb(...(['k'=>[$k], 'v'=>[$v], 'kv'=>[$k, $v]][$mode] ?? [$v, $k]));
 	}
 }
@@ -1498,7 +1498,7 @@ function wpjam_suffix($str, ...$args){
 }
 
 function wpjam_join($sep, ...$args){
-	return join($sep, array_filter($args && is_array($args[0]) ? $args[0] : $args));
+	return join($sep, $args && is_array($args[0]) ? wpjam_filter(...$args) : array_filter($args));
 }
 
 function wpjam_remove_pre_tab($str, $times=1){

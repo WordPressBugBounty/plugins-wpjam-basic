@@ -13,7 +13,7 @@ class WPJAM_Basic_Admin{
 			'wpjam-links'	=> ['menu_title'=>'链接设置',		'order'=>14],
 			'wpjam-seo'		=> ['menu_title'=>'SEO 设置',	'order'=>12],
 			'wpjam-about'	=> ['menu_title'=>'关于WPJAM',	'order'=>1,	'function'=>[self::class, 'about_page']],
-			'wpjam-icons'	=> ['menu_title'=>'图标列表',		'order'=>9,	'tabs'=>['dashicons'=>['title'=>'Dashicons', 'function'=>[self::class, 'dashicons_page']]]],
+			'wpjam-icons'	=> ['menu_title'=>'图标列表',		'order'=>9,	'tabs'=>array_map(fn($v)=>['title'=>$v, 'function'=>[self::class, 'icons_page']], (is_wp_version_compatible('7.2') ? ['svg'=>'SVG'] : [])+['dashicons'=>'Dashicons'])] ,
 		] as $slug => $args){
 			if($args['order'] < 10 || wpjam_filter(wpjam_admin('tabs[]'), ['plugin_page'=>$slug])){
 				wpjam_add_menu_page($slug, $args+['parent'=>'wpjam-basic', 'function'=>'tab', 'network'=>false]);
@@ -42,34 +42,48 @@ class WPJAM_Basic_Admin{
 		}
 	}
 
-	public static function dashicons_page(){
-		$file	= fopen(ABSPATH.'/'.WPINC.'/css/dashicons.css','r');
-		$html	= [];
+	public static function icons_page(){
+		$groups	= [];
 
-		while(!feof($file)){
-			$line	= fgets($file);
-			$icon	= $line && preg_match_all('/.dashicons-(.*?):before/i', $line, $matches) ? $matches[1][0] : '';
-			$html[]	= $icon && $icon != 'before' ? wpjam_tag('span', ['dashicons-before', 'dashicons-'.$icon])->after('<br />'.$icon)->wrap('p', ['data-dashicon'=>'dashicons-'.$icon]) : '';
+		if($GLOBALS['current_tab'] == 'dashicons'){
+			$file	= fopen(ABSPATH.'/'.WPINC.'/css/dashicons.css','r');
+			$icons	= [];
+
+			while(!feof($file)){
+				$line	= fgets($file);
+				$icon	= $line && preg_match_all('/.dashicons-(.*?)::before/i', $line, $matches) ? $matches[1][0] : '';
+
+				$icons[]	= $icon && $icon != 'before' ? wpjam_tag('span', ['dashicons', 'dashicons-'.$icon])->after('<br />'.$icon)->wrap('div') : '';
+			}
+
+			fclose($file);
+
+			$groups[]	= $icons;
+		}else{
+			foreach(WP_Icons_Registry::get_instance()->get_registered_icons() as $icon){
+				if(in_array($icon['collection'] ?? '', ['core', 'core-admin'], true)){
+					$name	= $icon['name'];
+					$label	= $icon['label'] ?? $name;
+
+					$groups[$icon['collection']][]	= wpjam_tag('span', [], wp_get_icon($name, ['size'=>32]))->after('<br />'.$label.'<br />'.$name)->wrap('div');
+				}
+			}
 		}
 
-		fclose($file);
+		foreach($groups as $group => $icons){
+			if(!is_numeric($group)){
+				echo '<h3>'.esc_html($group).' <span>'.count($icons).'</span></h3>';
+			}
 
-		echo '<div class="wpjam-icons">'.implode($html).'</div>'.'<div class="clear"></div>';
+			echo '<div class="wpjam-icons">'.implode($icons).'</div>';
+		}
+
 		?>
 		<style type="text/css">
-		div.wpjam-icons{max-width: 800px; display: flex; flex-wrap: wrap;}
-		div.wpjam-icons p{ margin:0px 10px 10px 0; padding: 10px; width:70px; text-align: center; cursor: pointer;}
-		div.wpjam-icons .dashicons-before:before{font-size:32px; width: 32px; height: 32px;}
+		div.wpjam-icons{max-width:870px; display:flex; flex-wrap:wrap; gap:20px 10px;}
+		div.wpjam-icons > div{width:100px; text-align:center;}
+		div.wpjam-icons > div > span{font-size:32px; width:32px; height:32px;}
 		</style>
-		<script type="text/javascript">
-		jQuery(function($){
-			$('body').on('click', 'div.wpjam-icons p', function(){
-				let dashicon	= $(this).data('dashicon');
-				
-				wpjam.dialog('<div style="display:flex;"><p><span style="font-size:100px; width: 100px; height: 100px;" class="dashicons '+dashicon+'"></span></p><p style="margin-left:20px; font-size:20px;">'+dashicon+'<br /><br />HTML：<br /><code>&lt;span class="dashicons '+dashicon+'"&gt;&lt;/span&gt;</code></p></dov>', dashicon);
-			});
-		});
-		</script>
 		<?php
 	}
 

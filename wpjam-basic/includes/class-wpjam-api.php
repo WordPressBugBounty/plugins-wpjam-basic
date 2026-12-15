@@ -482,20 +482,20 @@ class WPJAM_Error{
 			$msg	= 'Invalid '.$err.($args ? ': %s.' : '.');
 
 			if(did_action('init')){
-				if(($trans = __($msg, 'wpjam')) != $msg){
+				if(($trans = wpjam_translate($msg)) != $msg){
 					$msg	= $trans;
 				}else{
-					$msg	= __('Invalid %s'.($args ? ': %s.': '.'), 'wpjam');
-					$args	= [__($err, 'wpjam'), ...$args];
+					$msg	= wpjam_translate('Invalid %s'.($args ? ': %s.': '.'));
+					$args	= [wpjam_translate($err), ...$args];
 				}
 			}
 		}elseif(try_suffix($err, '-', '_required')){
-			$msg	= __('%s is empty or invalid.', 'wpjam');
-			$trans	= __($args && $err == 'value' ? '%s\'s value' :  $err, 'wpjam');
+			$msg	= wpjam_translate('%s is empty or invalid.');
+			$trans	= wpjam_translate($args && $err == 'value' ? '%s\'s value' :  $err);
 			$args	= [$args ? sprintf($trans.($err == 'value' ? '' : '%s'), ...$args) : $trans];
 		}elseif(try_suffix($err, '-', '_occupied')){
-			$msg	= __('%s is already in use by another account.', 'wpjam');
-			$args	= [__($err, 'wpjam')];
+			$msg	= wpjam_translate('%s is already in use by another account.');
+			$args	= [wpjam_translate($err)];
 		}else{
 			$msg	= str_replace('_', ' ', $err);
 		}
@@ -551,25 +551,23 @@ class WPJAM_Data_Type extends WPJAM_Args{
 	}
 
 	public function query_items($args){
-		$args	= wpjam_filter($args ?: [], '!null')+['number'=>10, 'data_type'=>true];
+		$args	= ['data_type'=>true]+wpjam_filter($args ?: [], '!null')+['number'=>10];
+		$items	= [];
 
 		if($this->query_items){
-			return wpjam_try($this->query_items, $args);
-		}
-
-		if($this->model){
+			$items	= wpjam_try($this->query_items, $args);
+		}elseif($this->model){
 			$args	= isset($args['model']) ? wpjam_except($args, ['data_type', 'model', 'label_field', 'id_field']) : $args;
 			$res	= wpjam_try($this->model.'::query_items', $args, 'items');
 			$items	= wp_is_numeric_array($res) ? $res : ($res['items'] ?? []);
-
-			return $this->label_field ? wpjam_column($items, ['label'=>$this->label_field, 'value'=>$this->id_field]) : $items;
+			$items	= $this->label_field ? wpjam_column($items, ['label'=>$this->label_field, 'value'=>$this->id_field]) : $items;
 		}
 
-		return [];
+		return apply_filters('wpjam_data_type_items', $items, $args, $this->name);
 	}
 
 	public function nonce_action($args){
-		return $this->name.':'.wpjam_json_encode(wpjam_pick($args, ['label_field', 'id_field']));
+		return $this->name.':'.wpjam_json_encode(wpjam_pick($args, [...(array)$this->nonce_keys, 'label_field', 'id_field']));
 	}
 
 	public static function register($name, $args=[]){
@@ -581,21 +579,44 @@ class WPJAM_Data_Type extends WPJAM_Args{
 			return;
 		}
 
+		$core	= [
+			'post_type'	=> [
+				'model'			=> 'WPJAM_Post',
+				'schema'		=> ['type'=>'integer'],
+				'nonce_keys'	=> ['post_type', 'post_status'],
+				'label_field'	=> 'post_title',
+				'id_field'		=> 'ID'
+			],
+			'taxonomy'	=> [
+				'model'			=> 'WPJAM_Term',
+				'schema'		=> ['type'=>'integer'],
+				'nonce_keys'	=> ['taxonomy'],
+				'label_field'	=> 'name',
+				'id_field'		=> 'term_id'
+			],
+			'author'	=> [
+				'model'			=> 'WPJAM_User',
+				'schema'		=> ['type'=>'integer'],
+				'nonce_keys'	=> ['blog_id', 'role', 'role__in', 'role__not_in'],
+				'label_field'	=> 'display_name',
+				'id_field'		=> 'ID'
+			]
+		];
+
 		$model	= '';
 
 		if($name == 'model'){
 			$model	= $args[$name] ?? '';
-			$vars	= $model && class_exists($model) ? wpjam_map(['label_field', 'id_field'], fn($k)=> $args[$k] ?? '') : [];
+			$model	= $model && class_exists($model) && array_all($core, fn($v)=> strcasecmp($v['model'], $model)) ? $model : '';
+			$vars	= $model ? wpjam_map(['label_field', 'id_field'], fn($k)=> $args[$k] ?? '') : [];
 			$name	= $vars && $vars === array_filter($vars) ? wpjam_join(':', [$model, ...$vars]) : '';
 			$model	= $name ? $model : '';
 		}
 
-		if($object = wpjam_get_registered(static::class, $name) ?? self::register($name, $model ? $args : ([
-			'post_type'	=> ['model'=>'WPJAM_Post',	'schema'=>['type'=>'integer'],	'label_field'=>'post_title',	'id_field'=>'ID'],
-			'taxonomy'	=> ['model'=>'WPJAM_Term',	'schema'=>['type'=>'integer'],	'label_field'=>'name',		'id_field'=>'term_id'],
-			'author'	=> ['model'=>'WPJAM_User',	'schema'=>['type'=>'integer'],	'label_field'=>'display_name',	'id_field'=>'ID'],
-			'video'		=> ['parse_value'=>'wpjam_get_video_mp4'],
-		][$name] ?? null))){
+		if($object = wpjam_get_registered(static::class, $name) ?? self::register($name, $model
+			? $args
+			: (($core+['video'=>['parse_value'=>'wpjam_get_video_mp4']])[$name] ?? null)
+		)){
 			if($model){
 				$object->validate_value	??= fn($v)=> wpjam_try($args['model'].'::get', $v) ? $v : null;
 			}
@@ -780,6 +801,28 @@ class WPJAM_Path extends WPJAM_Args{
 		}
 	}
 
+	public static function wrap($item, $text){
+		$type	= $item['type'];
+
+		if($type == 'none'){
+			$attr	= [];
+		}elseif($type == 'external'){
+			$attr	= ['href'=>esc_url($item['url'])];
+		}elseif($type == 'web_view'){
+			$attr	= ['href'=>esc_url($item['src'])];
+		}elseif($type == 'mini_program'){
+			$attr	= ['href'=>$item['path'], 'appid'=>$item['appid']];
+		}elseif($type == 'contact'){
+			$attr	= ['href'=>'', 'tips'=>$item['tips']];
+		}elseif($type == ''){
+			$attr	= ['href'=>esc_url($item['path']), 'page_key'=>$item['page_key']];
+		}else{
+			return;
+		}
+
+		return $attr ? wpjam_tag('a', ['href_type'=>['external'=>'web_view', ''=>'path'][$type] ?? $type]+$attr, $text) : $text;
+	}
+
 	public static function get_by($args=[]){
 		$type	= wpjam_pull($args, 'path_type');
 		$args	+= $type ? ['platform'=>$type] : [];
@@ -804,8 +847,9 @@ class WPJAM_Path extends WPJAM_Args{
 
 			if($method == 'parse_item'){
 				$platform	= $multi ? array_find($platforms, fn($v)=> $v->verify()) : array_first($platforms);
+				$item		= $platform ? [$platform, $method](...$args) : ['type'=>'none'];
 
-				return $platform ? [$platform, $method](...$args) : ['type'=>'none'];
+				return $item;
 			}
 
 			return array_reduce($platforms, fn($c, $v)=> $c && $v->$method(...$args), true);

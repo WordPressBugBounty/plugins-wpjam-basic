@@ -101,8 +101,11 @@ function wpjam_get_path_fields($platforms=null, $args=[]){
 	return WPJAM_Path::get_fields($platforms, $args);
 }
 
-function wpjam_parse_path_item($item, $platform=null, $suffix=''){
-	return WPJAM_Path::parse_item($platform, $item, $suffix);
+function wpjam_parse_path_item($item, $platform=null, $args=[]){
+	$suffix	= is_array($args) ? ($args['suffix'] ?? '') : $args;
+	$item	= WPJAM_Path::parse_item($platform, $item, $suffix);
+
+	return is_array($args) && array_key_exists('text', $args) ? WPJAM_Path::wrap($item, $args['text']) : $item;
 }
 
 function wpjam_validate_path_item($item, $platforms, $suffix=''){
@@ -1064,13 +1067,23 @@ function wpjam_options($field, $args=[]){
 		}
 
 		return $carry;
-	}, ($type == 'select' ? [''=>__('&mdash; Select &mdash;', 'wpjam')] : []), 'options', $args);
+	}, ($type == 'select' ? [''=>__('&mdash; Select &mdash;')] : []), 'options', $args);
 }
 
-function wpjam_icon($icon){
-	return (is_array($icon) || is_object($icon))
-	? (($v = wpjam_find(['dashicon', 'remixicon'], fn($k)=> wpjam_get($icon, $k))) ? wpjam_icon($v) : null)
-	: (str_starts_with($icon, 'ri-') ? wpjam_tag('i', $icon) : wpjam_tag('span', ['dashicons', wpjam_prefix($icon, 'dashicons-')]));
+function wpjam_icon($icon, ...$args){
+	if(is_array($icon) || is_object($icon)){
+		$keys	= array_filter([is_wp_version_compatible('7.2') ? 'icon' : '', 'dashicon', 'remixicon']);
+
+		return ($v = wpjam_find($keys, fn($k)=> wpjam_get($icon, $k))) ? wpjam_icon($v, ...$args) : null;
+	}
+
+	if($args && $args[0] === 'normalize'){
+		return (!$icon || str_contains($icon, '/')) ? $icon : wpjam_prefix($icon, 'dashicons-');
+	}
+
+	return str_contains($icon, '/')
+	? (function_exists('wp_get_icon') ? (wp_get_icon($icon, ...$args) ?: null) : null)
+	: (str_starts_with($icon, 'ri-') ? wpjam_tag('i', [$icon]) : wpjam_tag('span', ['dashicons', wpjam_prefix($icon, 'dashicons-')]));
 }
 
 function wpjam_pattern($key, ...$args){

@@ -67,15 +67,31 @@ function wpjam_translate($text, ...$args){
 	if(is_array($text)){
 		[$trans, $text]	= $text;
 
-		return (array_pop($args) !== 'default' && $trans === $text) ? wpjam_translate($text, ...$args) : $trans;
+		if($trans !== $text || array_pop($args) === 'default'){
+			return $trans;
+		}
+
+		$args[]	= 'default';
 	}
 
-	$trans	= wpjam_call('translate'.($args && $args[0] ? '_with_gettext_context' : ''), $text, ...$args);
-
-	if($trans === $text && substr_count($text, ' ') <= 1 && ($low = strtolower($text)) !== $text){
-		if(($result = wpjam_translate($low, ...$args)) !== $low){
-			$trans	= $result;
+	if(!$args){
+		if(!did_action('init')){
+			return $text;
 		}
+
+		$args[]	= 'wpjam';
+	}
+
+	$cb		= 'translate'.(count($args) > 1 ? '_with_gettext_context' : '');
+	$trans	= $cb($text, ...$args);
+
+	if(array_last($args) === 'default'
+		&& $trans === $text
+		&& substr_count($text, ' ') <= 1
+		&& ($low = strtolower($text)) !== $text
+		&& ($result = $cb($low, ...$args)) !== $low
+	){
+		$trans	= $result;
 	}
 
 	return $trans;

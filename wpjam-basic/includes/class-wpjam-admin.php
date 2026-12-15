@@ -1,17 +1,14 @@
 <?php
 class WPJAM_Admin extends WPJAM_Args{
 	private function __construct(){
-		$this->args	= ['vars'=>[], 'prefix'=>is_network_admin() ? 'network_' : (is_user_admin() ? 'user_' : '')];
+		$this->args	= [
+			'vars'		=> [],
+			'prefix'	=> is_network_admin() ? 'network_' : (is_user_admin() ? 'user_' : '')
+		];
 
 		add_action('wpjam_admin_init', ['WPJAM_Notice', 'on_admin_init']);
 
 		add_action(wp_doing_ajax() ? 'admin_init' : $this->prefix.'admin_menu', [$this, 'init'], 9);
-
-		wp_doing_ajax() || add_filter('wpjam_html', fn($html)=> str_replace(
-			['dashicons-before dashicons-ri-', '/wp-admin/page='],
-			['ri-', '/wp-admin/admin.php?page='],
-			$html
-		));
 	}
 
 	public function __invoke($key, ...$args){
@@ -41,7 +38,11 @@ class WPJAM_Admin extends WPJAM_Args{
 			$value	= $args[0];
 		}
 
-		is_null($value) ? $this->delete_arg($key) : $this->update_arg($key, $value);
+		if(is_null($value)){
+			$this->delete_arg($key);
+		}else{
+			$this->update_arg($key, $value);
+		}
 
 		return $value;
 	}
@@ -52,7 +53,7 @@ class WPJAM_Admin extends WPJAM_Args{
 
 	public function error($msg='', $type=''){
 		if($msg === ''){
-			wpjam_each($this->error ?: [], fn($e)=> wpjam_echo(wpjam_tag('div', ['is-dismissible', 'notice', 'notice-'.$e[0]], ['p', [], $e[1]])));
+			wpjam_each($this->error, fn($e)=> wpjam_echo(wpjam_tag('div', ['is-dismissible', 'notice', 'notice-'.$e[0]], ['p', [], $e[1]])));
 		}elseif($msg){
 			$this->update_arg('error[]', is_wp_error($msg) ? ['error', $msg->get_error_message()] : [$type ?: 'success', $msg]);
 		}
@@ -63,20 +64,30 @@ class WPJAM_Admin extends WPJAM_Args{
 		$static	= wpjam_url(dirname(__DIR__), 'relative').'/static';
 
 		wp_enqueue_media(wpjam_pick($this, ['post_id']));	// 引入 jquery-ui-sortable
-		wp_enqueue_script('wpjam-script', $static.'/script.js', ['wp-color-picker', 'jquery-ui-autocomplete', ...(wp_is_mobile() ? ['jquery-touch-punch'] : [])], $ver);
+		wp_enqueue_script('wpjam-script', $static.'/script.js', ['wp-color-picker', 'jquery-ui-autocomplete', 'underscore', ...(wp_is_mobile() ? ['jquery-touch-punch'] : [])], $ver);
 
 		wp_localize_script('wpjam-script', 'wpjam_page_setting', array_map('maybe_closure', $this->vars)+[
-			'upload_files'	=> current_user_can('upload_files'),
 			'admin_url'		=> $GLOBALS['current_admin_url'],
 			'loading'		=> includes_url('js/thickbox/loadingAnimation.gif'),
+			'upload_files'	=> current_user_can('upload_files'),
+			'gmt_offset'	=> (float)get_option('gmt_offset'),
+			'timezone'		=> (string)wp_timezone_string(),
+			'media_icon'	=> is_wp_version_compatible('7.2') ? (string)wpjam_icon('core-admin/media') : '',
 		]+$this->pick(['query_data', 'query_url', 'block']));
 
-		$this->block && wp_enqueue_script('wpjam-blocks', $static.'/blocks.js', ['wp-plugins', 'wp-editor', 'wp-element', 'wp-components', 'wp-data'], '1.0', true);
+		if($this->script){
+			wp_add_inline_script('wpjam-script', "jQuery(function($){".preg_replace('/^/m', "\t", "\n".wpjam_join("\n\n", $this->script))."\n});");
+		}
+
+		if($this->block){
+			wp_enqueue_script('wpjam-blocks', $static.'/blocks.js', ['wp-plugins', 'wp-editor', 'wp-element', 'wp-components', 'wp-data'], $ver, true);
+		}
 
 		wp_enqueue_style('wpjam-style', $static.'/style.css', ['wp-color-picker', 'editor-buttons'], $ver);
 
-		$this->style	&& wp_add_inline_style('wpjam-style', "\n".wpjam_join("\n\n", $this->style));
-		$this->script	&& wp_add_inline_script('wpjam-script', "jQuery(function($){".preg_replace('/^/m', "\t", "\n".wpjam_join("\n\n", $this->script))."\n});");
+		if($this->style){
+			wp_add_inline_style('wpjam-style', "\n".wpjam_join("\n\n", $this->style));
+		}
 	}
 
 	public function data_type(...$args){
@@ -88,9 +99,7 @@ class WPJAM_Admin extends WPJAM_Args{
 			return $this->data_type = $args[0];
 		}
 
-		$type	= wpjam_get($args[0], 'data_type');
-
-		return array_filter(['data_type'=>$type]+(in_array($type, ['post_type', 'taxonomy']) ? [$type=>wpjam_get($args[0], $type)] : []));
+		return array_filter(wpjam_pick($args[0], ['data_type', ...(array)(wpjam_get($args[0], 'data_type') ?: null)]));
 	}
 
 	public function dashboard(...$args){
@@ -411,6 +420,8 @@ class WPJAM_Admin extends WPJAM_Args{
 			$const && !defined($const) && define($const, true);
 
 			$screen == 'upload' && ([$GLOBALS['hook_suffix'], $screen]	= [$screen, '']);
+		}else{
+			add_filter('wpjam_html', fn($html)=> str_replace(['dashicons-before dashicons-ri-', '/wp-admin/page='], ['ri-', '/wp-admin/admin.php?page='], $html));
 		}
 
 		do_action('wpjam_admin_init');
@@ -500,7 +511,7 @@ class WPJAM_Plugin_Page extends WPJAM_Args{
 			}
 
 			$object	= $this->is_current() && ($parent || (!$parent && !$this->subs)) ? wpjam_admin('plugin_page', wp_clone($this)) : null;
-			$args	= wpjam_add_at([$this->page_title, $this->menu_title, $this->capability, $slug, ($object ? [$object, 'render'] : ($cb ?? null)), $this->position], $parent ? 0 : -1, $parent ?: ($this->icon ? wpjam_prefix($this->icon, 'dashicons-') : ''));
+			$args	= wpjam_add_at([$this->page_title, $this->menu_title, $this->capability, $slug, ($object ? [$object, 'render'] : ($cb ?? null)), $this->position], $parent ? 0 : -1, $parent ?: (wpjam_icon($this->icon, 'normalize') ?: ''));
 
 			$hook	= wpjam_call('add_'.($parent ? 'sub' : '').'menu_page', ...$args);
 
@@ -545,11 +556,15 @@ class WPJAM_Plugin_Page extends WPJAM_Args{
 	}
 
 	private function include(){
-		$cb	= $this->pull('load_callback');
-		$cb && !is_callable($cb) && $this->include();	// load_callback 优先文件加载，如不存在，尝试先加载文件
-		$cb && wpjam_call($cb, $this->name);
+		if($cb = $this->pull('load_callback')){
+			if(!is_callable($cb)){
+				$this->include();	// load_callback 优先，如不存在，尝试先加载文件
+			}
 
-		wpjam_each((array)$this->pull(($this->tab_slug ? 'tab' : 'page').'_file'), fn($f)=> include($f));
+			wpjam_call($cb, $this->name);
+		}
+
+		wpjam_each($this->pull(($this->tab_slug ? 'tab' : 'page').'_file'), fn($f)=> include($f));
 	}
 
 	private function defaults($defaults=null){
@@ -585,7 +600,7 @@ class WPJAM_Plugin_Page extends WPJAM_Args{
 		if($type == 'tab'){
 			$GLOBALS['current_tab']	= wp_doing_ajax() ? ($_POST['current_tab'] ?? null) : ($_GET['tab'] ?? null);
 
-			$tabs	= $this->get_arg('tabs', [], 'callback');
+			$tabs	= array_filter($this->get_arg('tabs', [], 'callback') ?: [], fn($v)=> $this->is_available(wpjam_pick($v, ['capability'])));
 			$tabs	= wpjam_reduce(wpjam_admin('tabs[]'), fn($c, $v, $k)=> $this->is_available($v) ? $c+[$v['tab_slug']=>$v] : $c, $tabs);
 			$tabs	= wpjam_array(wpjam_sort($tabs, 'order', 'desc', 10), fn($s, $tab)=> ($tab = new self(['tab_slug'=>$s, 'admin_url'=>$this->admin_url.'&tab='.$s]+$tab+['capability'=>$this->capability]))->query_data() ? [$s, $tab, $GLOBALS['current_tab'] ??= $s] : null);
 
@@ -721,14 +736,19 @@ class WPJAM_Page_Action extends WPJAM_Args{
 			return $this->pick(['width', 'modal_id'])+['type'=>'form', 'form'=>$this->get_form(), 'page_title'=>$title];
 		}
 
-		$this->is_allowed($type) || wp_die('access_denied');
+		$args	= $this->is_allowed($type) ? [] : wp_die('access_denied');
 
-		$args	= $this->validate ? [wpjam_params('data', $this->get_fields())] : [];
+		if($this->validate){
+			$data	= wpjam_params('data');
+			$args[]	= wpjam_fields($this->get_fields())->validate($data, wpjam_merge($this->_fields_context, ['data'=>$data]));
+		}
+
 		$submit	= $type == 'submit' ? (($_POST['submit'] ?? '') ?: $this->name) : '';
 		$button	= $submit ? wpjam_button($this, $submit) : [];
+		$args[]	= $submit ?: $this->name;
 		$type	= $button['response'] ?? ($this->response ?? $this->name);
 		$cb		= $button['callback'] ?? $this->callback;
-		$result	= ($cb ? wpjam_try($cb, ...[...$args, $submit ?: $this->name]) : null) ?? wpjam_invalid('callback');
+		$result	= ($cb ? wpjam_try($cb, ...$args) : null) ?? wpjam_invalid('callback');
 
 		if(is_array($result)){
 			if(empty($result['errcode'])){
@@ -765,13 +785,12 @@ class WPJAM_Page_Action extends WPJAM_Args{
 	}
 
 	public function get_form(){
-		if($this->is_allowed()){
-			return $this->get_fields()->wrap('form', [
-				'id'		=> $this->form_id ?: 'wpjam_form',
-				'button'	=> wpjam_button($this),
-				'data'		=> $this->get_attr()
-			]);
-		}
+		return $this->is_allowed() ? wpjam_fields($this->get_fields())->wrap('form', [
+			'args'		=> $this->_fields_context,
+			'id'		=> $this->form_id ?: 'wpjam_form',
+			'data'		=> $this->get_attr(),
+			'button'	=> wpjam_button($this)
+		]) : null;
 	}
 
 	public function get_attr($args=[]){
@@ -784,9 +803,11 @@ class WPJAM_Page_Action extends WPJAM_Args{
 
 	public function get_fields(){
 		$fields	= wpjam_try('maybe_callback', $this->fields, $this->name) ?: [];
-		$data	= is_callable($this->data_callback) ? wpjam_try($this->data_callback, $this->name, $fields) : [];
+		$cb		= $this->data_callback;
 
-		return wpjam_fields($fields, wpjam_merge($this->args, ['data'=>$data ?: []]));
+		$this->_fields_context	= wpjam_merge($this->args, ['data'=>is_callable($cb) ? (wpjam_try($cb, $this->name, $fields) ?: []) : []]);
+
+		return $fields;
 	}
 }
 
@@ -930,7 +951,7 @@ class WPJAM_Chart extends WPJAM_Args{
 				}
 			}	
 
-			if(!$items || !$fields){
+			if((!$items && $type !== 'compare') || !$fields){
 				return wpjam_tag();
 			}
 
@@ -964,15 +985,11 @@ class WPJAM_Chart extends WPJAM_Args{
 				$width	= $args['width'] ?? ($display ? 0 : 180);
 				$items	= $data['items'];
 
-				return wpjam_tag('canvas')->wrap('div', [
-					'class'	=> 'wpjam-chart',
-					'style'	=> $width ? ['width'=>$width.'px'] : [],
-					'data'	=> ['chart'=>[
-						'type'		=> 'doughnut',
-						'data'		=> ['labels'=>array_column($items, $label), 'datasets'=>[['data'=>array_column($items, $count)]]],
-						'options'	=> wpjam_set($options, 'plugins[legend]', $legend)+['aspectRatio'=>$display ? 0.8 : 1]
-					]
-				]])->after($fields->table(array_merge($items, $total ? [$data['sum']] : [])))->wrap('div', ['wpjam-chart-wrap']);
+				return wpjam_tag('canvas', ['data-chart'=>[
+					'type'		=> 'doughnut',
+					'data'		=> ['labels'=>array_column($items, $label), 'datasets'=>[['data'=>array_column($items, $count)]]],
+					'options'	=> wpjam_set($options, 'plugins[legend]', $legend)+['aspectRatio'=>$display ? 0.8 : 1]
+				]])->wrap('div', ['style'=>$width ? ['width'=>$width.'px'] : []])->after($fields->table(array_merge($items, $total ? [$data['sum']] : [])))->wrap('div', ['wpjam-chart']);
 			}
 
 			if($type === 'compare'){
@@ -1038,14 +1055,11 @@ class WPJAM_Chart extends WPJAM_Args{
 				}
 			}
 
-			return wpjam_tag('canvas')->wrap('div', [
-				'class'	=> 'wpjam-chart',
-				'data'	=> ['chart'=>[
-					'type'		=> $type,
-					'data'		=> ['labels'=>$labels, 'datasets'=>array_values($datasets)],
-					'options'	=> wpjam_set($options, ['plugins[xLabel][text]'=>$title, 'scales[y][beginAtZero]'=>true])+['aspectRatio'=>3]
-				]
-			]]);
+			return wpjam_tag('canvas', ['data-chart'=>[
+				'type'		=> $type,
+				'data'		=> ['labels'=>$labels, 'datasets'=>array_values($datasets)],
+				'options'	=> wpjam_set($options, ['plugins[xLabel][text]'=>$title, 'scales[y][beginAtZero]'=>true])+['aspectRatio'=>3]
+			]])->wrap('div', ['wpjam-chart']);
 		}
 
 		$chart	= $this->chart ?: [];

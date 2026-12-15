@@ -50,7 +50,7 @@ class WPJAM_List_Table extends WP_List_Table{
 			if($name == 'filterable_fields'){
 				$fields	= wpjam_filter($this->fields, ['filterable'=>true]);
 				$views	= array_keys(wpjam_filter($fields, ['type'=>'view']));
-				$fields	= array_map(fn($v)=> wpjam_except($v, ['title', 'before', 'after', 'required'])+[($v['type'] === 'select' ? 'show_option_all' : 'placeholder') => $v['title'] ?? ''], wpjam_except($fields, $views));
+				$fields	= array_map(fn($v)=> wpjam_except($v, ['title', 'before', 'after', 'required'])+[($v['type'] === 'select' ? 'show_option_all' : 'placeholder') => $v['title'] ?? '']+(in_array($v['type'], ['text', 'number']) ? ['class'=>'medium-text'] : []), wpjam_except($fields, $views));
 
 				$value	= $fields+($fields && !$this->builtin && $this->sortable_columns ? [
 					'orderby'	=> ['options'=>[''=>'排序']+array_map('wp_strip_all_tags', array_intersect_key($this->columns, $this->sortable_columns))],
@@ -74,7 +74,7 @@ class WPJAM_List_Table extends WP_List_Table{
 		if($this->mod($method, '_by_fields')){
 			$left	= ($args[0] ?? '') === 'left';
 			$update	= wp_doing_ajax() && $method == 'validate';
-			$data	= wp_doing_ajax() ? wp_parse_args($_POST[($left ? 'params' : ($args[0] ?? 'params'))] ?? []) : $_GET;
+			$data	= wp_doing_ajax() ? wp_parse_args($_POST[($left ? [] : $args)[0] ?? 'params'] ?? []) : $_GET;
 			$parts	= $left ? [] : array_filter(['chart'=>wpjam_chart()]);
 			$type	= $left ? 'left' : 'filterable';
 			$parts	+= ($fields = array_filter($this->{$type.'_fields'} ?: [])) ? ['fields'=>wpjam_fields($fields, ['cache'=>true])] : [];
@@ -225,9 +225,9 @@ class WPJAM_List_Table extends WP_List_Table{
 				$this->sortable	= ['items'=> wpjam_pull($sortable, 'items') ?? ' >tr'];
 				$action			= (wpjam_pull($sortable, 'action') ?: [])+$sortable+['direct'=>true];			
 				$this->actions	+= [
-					'move'	=> $action+['page_title'=>'拖动',	'dashicon'=>'move'],
-					'up'	=> $action+['page_title'=>'向上移动',	'dashicon'=>'arrow-up-alt'],
-					'down'	=> $action+['page_title'=>'向下移动',	'dashicon'=>'arrow-down-alt'],
+					'move'	=> $action+['page_title'=>'拖动',	'title'=>'',	'class'=>'move-item'],
+					'up'	=> $action+['page_title'=>'向上移动',	'icon'=>'core-admin/arrow-up',		'dashicon'=>'arrow-up-alt'],
+					'down'	=> $action+['page_title'=>'向下移动',	'icon'=>'core-admin/arrow-down',	'dashicon'=>'arrow-down-alt'],
 				];
 			}
 
@@ -392,39 +392,31 @@ class WPJAM_List_Table extends WP_List_Table{
 			$args	= $cell['args'] ?? [];
 			$type	= $args['item_type'] ?? 'image';
 			$key	= $args[$type.'_key'] ?? $type;
-			$max	= $args['max_items'] ?? null;
-			$field	= $args['field'] ?? '';
-			$cell	= wpjam_tag('div', ['items', $type.'-list'])->data(['field'=>$field, 'max_items'=>$max])->style($args['style'] ?? '');
-			$add	= ['class'=>'add-item item'];
-
-			if($type == 'image'){
-				$add	+= ['dashicon'=>'plus-alt2'];
-				$size	= wpjam_pick($args, ['width', 'height'])+['width'=>60, 'height'=>60];
-
-				$cell->style(wpjam_array($size, fn($k, $v)=> ['--'.$k, $v.'px'])+['--per-row'=>$args['per_row'] ?? 4]);
-			}
-
+			$size	= $type == 'image' ? wpjam_pick($args, ['width', 'height'])+['width'=>60, 'height'=>60] : null;
+			$style	= (array)($args['style'] ?? []);
+			$style	+= $size ? wpjam_array($size, fn($k, $v)=> ['--'.$k, $v.'px'])+['--per-row'=>$args['per_row'] ?? 4] : [];
+			$cell	= wpjam_tag('div', [$type.'-items'])->data(wpjam_pick($args, ['max_items', 'field']))->style($style);
 			$names	= $args['actions'] ?? ['add_item', 'edit_item', 'del_item'];
-			$names	= !empty($args['sortable']) && $cell->add_class('sortable') ? ['move_item', ...$names] : $names;
-			$args	= ['id'=>$id,'data'=>['_field'=>$field]];
+			$names	= ($args['sortable'] ?? '') && $cell->add_class('sortable') ? ['move_item', ...$names] : $names;
+			$args	= ['id'=>$id, 'data'=>['_field'=>$args['field'] ?? '']];
 
 			foreach($items as $i => $item){
 				$v	= $item[$key] ?: '';
-				$t	= wpjam_tag('span', ['truncate-text']);
+				$t	= wpjam_tag('span', ['truncate-text'], $size ? ($item['title'] ?? '') : $v);
+				$t	= $size ? $t->before('img', ['src'=>wpjam_get_thumbnail($v, array_map(fn($s)=> $s*2, $size))]+$size) : $t;
+				$t	= ($this->get_action('move_item', $args+['title'=>$t, 'fallback'=>true])->remove_class('move-item') ?: $t)->style(wpjam_pick($item, ['color']));
 
-				$type == 'image' ? $t->text($item['title'] ?? '')->before('img', ['src'=>wpjam_get_thumbnail($v, array_map(fn($s)=> $s*2, $size))]+$size) : $t->text($v);
+				$args['i']	= $args['data']['i'] = $i;
+				$actions	= $this->get_action(array_diff($names, ['add_item']), $args+['item'=>$item]);
 
-				$args['i']	= $args['data']['i']	= $i;
+				if($size && ($del = $actions['del_item'] ?? '')){
+					$del->add_class('del-icon');
+				}
 
-				$cell->append(wpjam_tag('div', ['id'=>'item_'.$i, 'data'=>['i'=>$i], 'class'=>'item'])->append([
-					$this->get_action('move_item', $args+['title'=>$t, 'fallback'=>true])->style(wpjam_pick($item, ['color'])),
-					wpjam_tag('span', ['row-actions'])->append($this->get_action(array_diff($names, ['add_item']), $args+['wrap'=>'<span class="%s"></span>', 'item'=>$item]))
-				]));
+				$cell->append('div', ['id'=>'item_'.$i, 'data'=>['i'=>$i]], $t.wpjam_tag('span', ['row-actions'])->append($actions));
 			}
 
-			if(in_array('add_item', $names)){
-				$cell->append($this->get_action('add_item', wpjam_except($args, ['i', 'data[i]'])+$add));
-			}
+			$cell->append($this->get_action('add_item', wpjam_except($args, ['i', 'data[i]'])));
 		}else{
 			$cell	= $cell['text'] ?? '';
 		}
@@ -783,24 +775,26 @@ class WPJAM_List_Table_Action extends WPJAM_List_Table_Component{
 		$ids	= wp_parse_args($params['ids'] ?: []);
 		$bulk	= is_numeric($bulk) ? (int)$bulk : ($bulk && $bulk !== 'false' ? 1 : 0);
 		$args	= ['bulk'=>&$bulk, 'id'=>$id, 'ids'=>$ids];
-		$data	= wpjam_params('data');
+		$data	= $this->is_allowed($args) ? wpjam_params('data') : wp_die('access_denied');
 
-		if($type == 'submit' || ($type == 'export' && !$this->direct)){
-			$args	+= ['fields'=>$this->get_fields($args, true)];
-			$data	= $args['fields']->validate($data);
-		}elseif(in_array($type, ['direct', 'form'])){
+		if(in_array($type, ['submit', 'export'])){
+			$fields	= $this->direct ? null : wpjam_fields($this->get_fields($args, true));
+			$data	= $fields ? $fields->validate($data, $this->_fields_context) : $data;
+			$args	+= ['fields'=>$fields, 'data'=>$data];
+			$submit	= $params['submit'] ?: $this->name;
+			$button	= wpjam_button($this, $submit, $this->parse_arg($args));
+		}else{
 			$data	+= $this->overall ? $this->form_data : [];
+			$args	+= ['data'=>$data];
+			$submit	= null;
+			$button	= [];
 		}
-
-		$args	+= ['data'=>$data];
-		$submit	= in_array($type, ['submit', 'export']) ? ($params['submit'] ?: $this->name) : null;
-		$button	= $submit ? wpjam_button($this, $submit, $this->parse_arg($args)) : [];
 
 		if(in_array($type, ['submit', 'direct']) && (($button['export'] ?? $this->export) || ($this->bulk === 'export' && $bulk))){
 			return ['type'=>'redirect', 'args'=>['submit'=>$submit]+$this->get_attr($args, 'export')];
 		}
 
-		$resp	= $this->is_allowed($args) ? $this->pick(['page_title', 'last', 'width'])+['bulk'=>&$bulk, 'id'=>&$id, 'ids'=>$ids] : wp_die('access_denied');
+		$resp	= $this->pick(['page_title', 'last', 'width'])+['bulk'=>&$bulk, 'id'=>&$id, 'ids'=>$ids];
 
 		if($type == 'form'){
 			return $resp+['type'=>'form', 'form'=>$this->get_form($args, $type)];
@@ -961,9 +955,10 @@ class WPJAM_List_Table_Action extends WPJAM_List_Table_Component{
 		$id		= $this->parse_id($args);
 		$data	= $type == 'submit' && $this->response == 'form' ? [] : $this->get_data($id, 'callback');
 		$fields	= $this->get_fields(wpjam_merge($args, ['data'=>$data ?: []]));
-		$args	= wpjam_merge($args, ['data'=>($id && $type == 'form' ? $this->get_prev_data($id, 'prev') : [])]);
+		$args	= wpjam_merge($args, ['data'=>$id && $type == 'form' ? $this->get_prev_data($id, 'prev') : []]);
 
-		return $fields->wrap('form', [
+		return wpjam_fields($fields)->wrap('form', [
+			'args'		=> $this->_fields_context,
 			'id'		=> 'list_table_action_form',
 			'data'		=> $this->get_attr($args, 'form'),
 			'button'	=> wpjam_button($this, null, $this->parse_arg($args))->prepend($this->render_prev(['class'=>['button'], 'title'=>'上一步']+$args))
@@ -976,7 +971,7 @@ class WPJAM_List_Table_Action extends WPJAM_List_Table_Component{
 		$fields	= array_merge(
 			$this->overall && $this->daily ? (wpjam_chart('fields', ['show_metrics'=>false]) ?: []) : [],
 			is_array($fields) ? $fields : [],
-			$prev ? $this->get_prev_fields($arg, 'array') : []
+			$prev ? $this->get_prev_fields($arg, true) : []
 		);
 
 		if(($cb = $this->model.'::filter_fields') && wpjam_callback($cb)){
@@ -989,14 +984,11 @@ class WPJAM_List_Table_Action extends WPJAM_List_Table_Component{
 			$fields[$this->primary_key]['type']	= 'view';
 		}
 
-		if($prev === 'array'){
-			return $fields;
-		}
+		$id	= $this->parse_id($args);
 
-		$id		= $this->parse_id($args);
-		$args	= ['id'=>$id]+$args+($id ? array_filter(['meta_type'=>wpjam_admin('meta_type'), 'model'=>$this->model]) : []);
+		$this->_fields_context	= ['id'=>$id]+wpjam_pick($args, ['data', 'bulk', 'ids'])+array_filter(['value_callback'=>$this->value_callback])+($id ? array_filter(['meta_type'=>wpjam_admin('meta_type'), 'model'=>$this->model]) : []);
 
-		return wpjam_fields($fields, array_filter(['cache'=>true, 'value_callback'=>$this->value_callback])+$args);
+		return $fields;
 	}
 
 	public function get_attr($args, $type='button'){
@@ -1056,11 +1048,9 @@ class WPJAM_List_Table_Action extends WPJAM_List_Table_Component{
 			$tag->add_class('list-table-'.(str_starts_with($this->response, 'move') ? str_replace('_', '-', $this->response).'-' : '').'action')->data($this->get_attr($args));
 		}
 
-		$text	= wpjam_icon($args) ?? ($args['title'] ?? null);
-		$text	??= (!$tag->has_class('page-title-action') && ($this->layout == 'calendar' || !$this->title)) ? wpjam_icon($this) : null;
-		$text	??= $this->title ?: $this->page_title;
+		$text	= wpjam_icon($args) ?? ($args['title'] ?? ((!$tag->has_class('page-title-action') && ($this->layout == 'calendar' || !$this->title)) ? wpjam_icon($this) : null));
 
-		return $tag ? $tag->text($text)->wrap($args['wrap'] ?? '', $this->name) : null;
+		return $tag ? $tag->text($text ?? ($this->title ?? $this->page_title))->wrap($args['wrap'] ?? '', $this->name) : null;
 	}
 
 	public static function registers($actions){

@@ -57,6 +57,10 @@ class WPJAM_Basic{
 						'label'	=> '关闭REST API批量处理端点（<code>wp-json/batch</code>）',
 						'hooks'	=> ['rest_pre_dispatch', 'maybe', fn($server, $request)=> str_starts_with(strtolower(untrailingslashit($request->get_route())), '/batch/') ? new WP_Error('rest_batch_disabled', '批量 API 已被禁用', ['status'=>401]) : null, 0, 3]
 					],
+					'disable_random_redirect'=> [
+						'label'	=> '关闭随机跳转，防止一些隐藏内容被访问到。',
+						'hooks'	=> ['wp_enable_random_content_redirect', '__return_false']
+					],
 					'disable_auto_update'	=> [
 						'label'	=> '关闭自动更新功能，手动或SSH方式更新。',
 						'hooks'	=> [
@@ -351,7 +355,10 @@ wpjam_register_option('wpjam-basic', [
 	'site_default'	=> true,
 	'field_hooks'	=> true,
 	'field_default'	=> true,
-	'menu_page'		=> ['menu_title'=>'WPJAM', 'sub_title'=>'优化设置', 'icon'=>'ri-rocket-fill', 'position'=>'58.99']
+	'menu_page'		=> ['menu_title'=>'WPJAM', 'sub_title'=>'优化设置', 'position'=>'58.99', 'icon'=>[
+		'icon'		=> 'core-admin/trending-up',
+		'dashicon'	=> 'chart-line'
+	]]
 ]);
 
 function wpjam_basic_get_setting($name, ...$args){

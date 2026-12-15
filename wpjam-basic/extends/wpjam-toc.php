@@ -36,12 +36,12 @@ class WPJAM_Toc{
 			$output	= $toc = '';
 			$index	= str_contains($content, '[toc]');
 			$tag	= $index ? 'ol' : 'ul';
-			$parts	= preg_split('#(<h([1-'.$depth.'])\b([^>]*)>(.*?)</h\2>)#is', $content, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
+			$parts	= preg_split('#(<h([1-'.$depth.'])\b([^>]*)>(.*?)</h\2>)#is', $content, -1, PREG_SPLIT_DELIM_CAPTURE);
 
 			while($i < count($parts)){
 				$part	= $parts[$i];
 
-				if(str_starts_with($part, '<h') && $part[2] >= 1 && $part[2] <= $depth){
+				if(strncasecmp($part, '<h', 2) === 0 && $part[2] >= 1 && $part[2] <= $depth){
 					$level	= (int)$parts[$i+1];
 					$attr	= $parts[$i+2] ? shortcode_parse_atts($parts[$i+2]) : [];
 
@@ -67,7 +67,7 @@ class WPJAM_Toc{
 						}
 
 						$stack[]	= $level;
-						$toc		.= '<li><a href="#'.$attr['id'].'">'.trim(strip_tags($parts[$i+3])).'</a>';
+						$toc		.= '<li><a href="'.esc_attr('#'.$attr['id']).'">'.trim(strip_tags($parts[$i+3])).'</a>';
 					}
 					
 					$output	.= wpjam_tag('h'.$level, $attr, $parts[$i+3]);

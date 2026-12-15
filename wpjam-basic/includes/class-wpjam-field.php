@@ -736,38 +736,61 @@ class WPJAM_Fields extends WPJAM_Attr{
 		$parent	= $this->parent;
 		$fields	= $this->mod($method, '_parts') ? wpjam_filter($this->fields, array_shift($args)) : $this->fields;
 
-		if($method == 'validate'){
-			$values	= $args[0] ?? wpjam_params('post');
-			$if		= $parent ? (($parent->_mu ?: $parent)->get_arg('_if') ?: []) : [];
-			$type	= is_string($args[1] ??= '') ? $args[1] : '';
-			$args	= $parent ? ($if['args'] ?? []) : (is_array($args[1]) ? $args[1] : [])+$this->_args;
-			$if		= (!$if || $struct ? ['values'=>$this->if_values($values, ['@struct'=>$struct]+$args)+($if['values'] ?? [])] : [])+$if+['show'=>true];
+		if(in_array($method, ['validate', 'prepare'])){
+			$if	= $parent ? (($parent->_mu ?: $parent)->_if ?: []) : [];
+
+			if($method == 'validate'){
+				$values	= $args[0] ?? wpjam_params('post');
+				$type	= is_string($args[1] ??= '') ? $args[1] : '';
+				$args	= $parent ? ($if['args'] ?? []) : (is_array($args[1]) ? $args[1] : [])+$this->_args;
+			}else{
+				$args	= ($args[0] ?? [])+$this->_args;
+			}
+
+			$if	= (!$if || $struct ? ['values'=>$this->if_values($values ?? null, ['@by'=>$method, '@struct'=>$struct]+$args)+($if['values'] ?? [])] : [])+$if+['show'=>true];
 		}
 
 		foreach($fields as $field){
 			$set	= $field->fieldset;
 			$can	= !$field->disabled && !$field->readonly && !$field->is('view, button');
 
-			if($method == 'validate'){
-				if(!$can || (!($show = $if['show'] && wpjam_match($if['values'], $field->show_if())) && $struct)){
+			if(in_array($method, ['validate', 'prepare'])){
+				if($method == 'validate' ? !$can : $field->show_in_rest === false){
 					continue;
 				}
 
-				$value	= ($set == 'flat' || $show) ? $field->update_arg('_if', ['show'=>$show, 'args'=>$args]+$if)->validate($field->unpack($values), $type) : null;
+				$show = $if['show'] && wpjam_match($if['values'], $field->show_if());
+
+				if(!$show && ($struct || ($set != 'flat' && $field->unpack($data) !== null))){
+					continue;
+				}
+
+				$field->update_arg('_if', ['show'=>$show, 'args'=>$args]+$if);
+
+				$value	= null;
+
+				if($method == 'validate'){
+					if($set == 'flat' || $show){
+						$value	= $field->validate($field->unpack($values), $type);
+					}
+				}elseif($method == 'prepare'){
+					if($set == 'flat'){
+						$value	= $field->prepare_by_fields($args);
+					}elseif($show){
+						$res	= $field->value_callback($args);
+						$value	= $set ? $field->prepare_by_fields(['data'=>$res]+$args) : $field->prepare($res);
+					}
+				}
 			}elseif($method == 'if_values'){
-				$value	= $set || $can ?  wpjam_trap([$field, 'validate'], $field->unpack($args[0]), $args[1], null) : ($field->disabled ? null : $field->value_callback(wpjam_except($args[1], '@struct')));
+				$cb		= fn()=> $field->value_callback(wpjam_except($args[1], ['@by', '@struct']));
+				$value	= $args[1]['@by'] == 'prepare'
+				? ($set ? $field->if_values_by_fields($args[0], ($set != 'flat' ? ['data'=>$cb()] : [])+$args[1]) : $cb())
+				: ($set || $can ? wpjam_trap([$field, 'validate'], $field->unpack($args[0]), $args[1], null) : ($field->disabled ? null : $cb()));
 
 				$pk		??= $struct && !$args[1]['@struct'] && !$parent->_mu ? $parent->key.'__' : '';
 				$data	= wpjam_merge($data, $set ? ($value ?? []) : [$pk.$field->key=>$value]);	// show_if 基于key
 
 				continue;
-			}elseif($method == 'prepare'){
-				if($field->show_in_rest === false){
-					continue;
-				}
-
-				$_args	??= ($args[0] ?? [])+$this->_args;
-				$value	= $set == 'flat' ? $field->prepare_by_fields($_args) : $field->prepare($field->value_callback($_args));
 			}elseif($method == 'get_defaults'){
 				$value	= $set ? $field->get_defaults_by_fields() : ($field->disabled ? null : $field->value);
 			}else{
@@ -1131,7 +1154,7 @@ class WPJAM_Processor extends WPJAM_Args{
 			$groupby	= $g_cb ?: ($groupby['field'] ?? $groupby[0] ?? false);
 
 			if($groupby !== false){
-				$g_columns	= array_fill_keys($g_columns, true)+[$groupby=>true];
+				$g_columns	= array_fill_keys($g_columns, true)+($g_cb ? [] : [$groupby=>true]);
 			}
 		}
 
@@ -1154,7 +1177,6 @@ class WPJAM_Processor extends WPJAM_Args{
 			}
 
 			$preserve_keys	= $to_ps || ($args['preserve_keys'] ?? true);
-			$collect		= fn(&$items, $v, $k)=> $preserve_keys ? ($items[$k] = array_filter($v)) : ($items[] = array_filter($v));
 		}
 
 		$i		= 0;
@@ -1189,7 +1211,7 @@ class WPJAM_Processor extends WPJAM_Args{
 			}
 
 			if($groupby !== false){
-				$g	= $g_cb ? $g_cb($item, $i) : ($item[$groupby] ?? '');
+				$g	= $g_cb ? $g_cb($item, $k) : ($item[$groupby] ?? '');
 
 				if(is_null($g)){
 					continue;
@@ -1198,11 +1220,11 @@ class WPJAM_Processor extends WPJAM_Args{
 				$items[$g]	??= array_intersect_key($item, $g_columns);
 				$acc		= &$items[$g];
 			}else{
-				$collect($items, $item, $k);
+				$this->collect($items, $item, $k, $preserve_keys);
 
 				if(!$to_ps){
 					if(is_array($board) && ($board_item = array_filter(wpjam_map($args['dashboard']['fields'], fn($f)=> $item[$f] ?? 0)))){
-						$collect($board, $args['dashboard']['item']+wpjam_map($args['dashboard']['columns'], fn($f)=> $item[$f] ?? '')+$board_item, $k);
+						$this->collect($board, $args['dashboard']['item']+wpjam_map($args['dashboard']['columns'], fn($f)=> $item[$f] ?? '')+$board_item, $k, $preserve_keys);
 					}
 
 					if($orderby !== false){
@@ -1298,6 +1320,16 @@ class WPJAM_Processor extends WPJAM_Args{
 		return $items ? $this->process($items, ['sum'=>[]]+$args)['sum'] : [];
 	}
 
+	private function collect(&$items, $v, $k, $preserve_keys){
+		$v	= array_filter($v);
+
+		if($preserve_keys){
+			$items[$k]	= $v;
+		}else{
+			$items[]	= $v;
+		}
+	}
+
 	public function chart($chart, $res){
 		$type	= $chart['type'];
 		$args	= $chart['args'] ?? [];
@@ -1308,11 +1340,11 @@ class WPJAM_Processor extends WPJAM_Args{
 
 			$data	= wpjam_sort($data, 'ar');
 			$num	= 10;
-		}else{
-			$num	= $type === 'bar' ? 30 : null;
+		}elseif($type === 'bar'){
+			$num	= 30;
 		}
 
-		return ['title'=>$chart['title'] ?? '', 'args'=>[$type, array_slice($data, 0, $num), $args]];
+		return ['title'=>$chart['title'] ?? '', 'args'=>[$type, array_slice($data, 0, $num ?? null), $args]];
 	}
 
 	public static function create($fields, $vars=[]){

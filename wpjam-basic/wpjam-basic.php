@@ -3,9 +3,9 @@
 Plugin Name: WPJAM BASIC
 Plugin URI: https://blog.wpjam.com/project/wpjam-basic/
 Description: WPJAM 常用的函数和接口，屏蔽所有 WordPress 不常用的功能。
-Version: 7.1.5
-Requires at least: 6.9
-Tested up to: 7.1
+Version: 7.2
+Requires at least: 7.0
+Tested up to: 7.2
 Requires PHP: 7.4
 Author: Denis
 Author URI: http://blog.wpjam.com/

@@ -174,7 +174,7 @@ class WPJAM_Post_Type extends WPJAM_Core{
 			}
 
 			if($v = $this->menu_icon){
-				$this->menu_icon	= wpjam_prefix($v, 'dashicons-');
+				$this->menu_icon	= wpjam_icon($v, 'normalize');
 			}
 		}
 

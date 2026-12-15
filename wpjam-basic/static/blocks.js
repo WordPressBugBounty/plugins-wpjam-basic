@@ -162,7 +162,6 @@
 				isDestructive: true,
 				onClick: ()=> mu.removeItem(index)
 			}, '删除') : null, index < length ? el('Button', {
-				icon: 'menu',
 				size: 'small',
 				className: 'move-item'
 			}) : el(MediaButton, {
@@ -237,12 +236,11 @@
 				}, el('img', {
 					src
 				}), el('Button', {
-					icon: 'no-alt',
 					size: 'small',
-					className: 'del-img',
+					className: 'del-icon del-item',
 					onClick: ()=> mu.removeItem(i)
 				}));
-			}), el(MediaButton, {
+			}), el('div', {className: 'mu-item'}, el(MediaButton, {
 				field,
 				render: ({open})=> el('div', {
 					className: 'new-item',
@@ -255,7 +253,7 @@
 						setUrlInput('');
 					}
 				})))
-			}));
+			})));
 		}
 
 		if(urls[0]){
@@ -268,8 +266,7 @@
 					onClick: open
 				})
 			}), el('Button', {
-				icon: 'no-alt',
-				className: 'del-img',
+				className: 'del-icon del-item',
 				onClick: ()=> field.update(null)
 			}));
 		}
@@ -375,7 +372,7 @@
 	const MuSelectControl	= ({field})=> {
 		return el('Dropdown', {
 			focusOnMount: false,
-			popoverProps: { className: 'components-wpjam-select-popover' },
+			popoverProps: { className: 'components-wpjam-mu-select-popover' },
 			renderToggle: ({isOpen, onToggle})=> el('Button', {
 				icon:			'arrow-down-alt2',
 				iconPosition:	'right',
@@ -560,7 +557,6 @@
 			isDestructive: true,
 			onClick: ()=> mu.removeItem(index)
 		}, '删除'), el('Button', {
-			icon: 'menu',
 			size: 'small',
 			className: 'move-item'
 		})) : ''));
@@ -760,7 +756,7 @@
 				e.stopPropagation();
 				setOpen(true);
 			}
-		}, panel.title, el('span', { className: 'dashicons dashicons-admin-generic' })) : panel.title;
+		}, panel.title, el(wp.blockEditor.BlockIcon, {icon: 'admin-settings', showColors: true})) : panel.title;
 
 		const [isOpen, setOpen]	= wp.element.useState(false);
 

@@ -1,4 +1,4 @@
-jQuery(function($){
+(function($){
 	// 通用工具
 	$.fn.wpjam_each = function(cb){
 		return this.each((i, el)=> cb($(el), i));
@@ -230,7 +230,7 @@ jQuery(function($){
 			let label	= custom || (this.data('type') === 'uploader' ? this.val().split('/').pop() : tag && this.val());
 
 			label && this.before($('<span>', {class:'query-label'}).append([
-				$('<span>', {class:'dashicons del-item'}).on('click', ()=> this.wpjam_label()),
+				$('<span>', {class:'del-item'}).on('click', ()=> this.wpjam_label()),
 				tag ? (custom || document.createTextNode(label)) : $('<span>', {class:'truncate-text', text: label}),
 			]).addClass(!tag && this.data('class'))).removeData('label').removeAttr('data-label');
 		}
@@ -372,7 +372,11 @@ jQuery(function($){
 		let name	= this.attr('name')+(mu ? '[]' : '');
 		let $wrap;
 
-		if(type == 'color'){
+		if(type == 'textarea'){
+			if(!(this.attr('class') || '').includes('-text')){
+				this.addClass('wide-text');
+			}
+		}else if(type == 'color'){
 			$wrap	= this.attr('type', 'text').addClass('expandable').val(value).wpColorPicker().closest('.wp-picker-container');
 
 			$wrap.prepend($('<label>').append(['.before', '> button', '> span', '.after'].map(s => $wrap.find(s)))).append($wrap.next('.description'));
@@ -380,10 +384,24 @@ jQuery(function($){
 			btn && $wrap.find('.wp-color-result-text').text(btn);
 		}else if(type == 'timestamp'){
 			if(value){
-				let date	= new Date(+value*1000);
-				let arr		= [date.getMonth()+1, date.getDate(), date.getHours(), date.getMinutes()].map(v=> String(v).padStart(2, '0'));
+				let formatted	= '';
 
-				this.val(`${date.getFullYear()}-${arr[0]}-${arr[1]}T${arr[2]}:${arr[3]}`);
+				if(wpjam.timezone){
+					try{
+						formatted	= new Intl.DateTimeFormat('sv-SE', {
+							timeZone: wpjam.timezone,
+							year: 'numeric',
+							month: '2-digit',
+							day: '2-digit',
+							hour: '2-digit',
+							minute: '2-digit'
+						}).format(new Date(value * 1000)).replace(' ', 'T');
+					}catch(e){
+						formatted	= '';	
+					}
+				}
+
+				this.val(formatted ? formatted : (new Date((+value + wpjam.gmt_offset*3600)*1000)).toISOString().slice(0, 16));
 			}
 
 			this.attr('type', 'datetime-local');
@@ -398,20 +416,20 @@ jQuery(function($){
 					$wrap.addClass('disabled');
 				}
 
-				this.after('<a class="add-media button"><span class="dashicons dashicons-admin-media"></span>'+btn+'</a>');
+				this.after('<a class="add-media button">'+(wpjam.media_icon || '')+btn+'</a>');
 
 				(type == 'img' ? this.parent() : this.next('a.button')).on('click.wpjam', (e)=> {
-					$(e.target).is('.del-img') ? this.data('value', '').wpjam_field() : this.wpjam_media(value => this.data('value', value).wpjam_field());
+					$(e.target).is('.del-icon') ? this.data('value', '').wpjam_field() : this.wpjam_media(value => this.data('value', value).wpjam_field());
 				});
 			}
 
 			if(type == 'img'){
-				this.prevAll('img, a.del-img')[value ? 'remove' : 'wpjam_remove']();
+				this.prevAll('img, a.del-icon')[value ? 'remove' : 'wpjam_remove']();
 
 				if(value){
 					this.val(value.value).before(
 						$('<img>', {src:value.url+data.thumb_args}),
-						$('<a>', {class:'del-img dashicons dashicons-no-alt'})
+						$('<a>', {class:'del-icon del-item'})
 					);
 				}else{
 					this.val('');
@@ -495,7 +513,7 @@ jQuery(function($){
 			if(this.is('select')){
 				this.val(value != null && this.find('option').wpjam_filter('value', value)[0] ? value : this.find('option:first').val());
 			}else{
-				let $btn	= type === 'select' && $('<button>', {type: 'button', text: data.show_option_all || '请选择'}).prop('popoverTargetElement', this[0]).insertBefore(this.attr('popover', 'auto').wrap('<div class="mu-select"></div>'));
+				let $btn	= type === 'select' && $('<button>', {type: 'button'}).append($('<span>', {class: 'truncate-text', text: data.show_option_all || '请选择'})).prop('popoverTargetElement', this[0]).insertBefore(this.attr('popover', 'auto').wrap('<div class="mu-select"></div>'));
 
 				this.addClass('wpjam-choice direction-'+(data.direction || ($btn || data.sep ? 'column' : 'row')));
 
@@ -506,7 +524,7 @@ jQuery(function($){
 
 					$el.closest('label').toggleClass('checked', $el.is(':checked'));
 
-					$btn && $btn.text(this.find('label.checked').toArray().map(el => $(el).text().trim()).join(', ') || data.show_option_all || '请选择');
+					$btn && $btn.find('.truncate-text').text(this.find('label.checked').toArray().map(el => $(el).text().trim()).join(', ') || data.show_option_all || '请选择');
 				});
 
 				this.find(':checkbox')[0] && this.attr('data-validation', true).on('validate.wpjam', (e)=> {
@@ -817,7 +835,7 @@ jQuery(function($){
 				sel.removeAllRanges();
 				sel.addRange(range);
 			}else{
-				$field.autocomplete('option', 'position', {my: 'left top',  at: 'left bottom', of: e}).autocomplete('option', 'classes', {'ui-autocomplete': 'mix-tag-autocomplete'});
+				$field.autocomplete('option', {appendTo: $editor.parent(), position: {my: 'left top',  at: 'left bottom', of: e}});
 				$field.val(word).autocomplete('search', word);
 
 				if(action == 'click'){
@@ -867,7 +885,9 @@ jQuery(function($){
 		let type	= $mu.data('type').substring(3);
 
 		if(action == 'new_item'){
-			if($mu.wpjam_mu('rest', true) <= 0){
+			if($mu.wpjam_mu('remaining') === 0){
+				alert('最多支持'+$mu.wpjam_schema('maxItems')+'个');
+
 				is_e && e.type === 'autocompleteselect' && (args[0].item = '');
 				return false;
 			}
@@ -915,19 +935,21 @@ jQuery(function($){
 
 			_.isUndefined(value) && $new.wpjam_mu('focus');
 
-			$mu.wpjam_mu('rest');
+			$mu.wpjam_mu('remaining');
 
 			return $new.wpjam_init();
 		}else if(action == 'del_item'){
-			return this.closest('.mu-item').wpjam_remove(()=> $mu.wpjam_mu('rest')), false;
-		}else if(action == 'rest'){
-			let max		= $mu.wpjam_schema('maxItems');
-			let rest	= max ? (max - ($mu.children().length - (['img', 'fields', 'text'].includes(type) ? 1 : 0))) : 10000;
+			return this.closest('.mu-item').wpjam_remove(()=> $mu.wpjam_mu('remaining')), false;
+		}else if(action == 'remaining'){
+			let max	= $mu.wpjam_schema('maxItems');
 
-			max && $mu.attr('data-rest', rest);
-			max && args[0] && rest <= 0 && alert('最多支持'+max+'个');
+			if(max){
+				let remaining	= Math.max(0, max - ($mu.children().length - (['img', 'fields', 'text'].includes(type) ? 1 : 0)));
 
-			return rest;
+				$mu.attr('data-remaining', remaining);
+
+				return remaining;
+			}
 		}else if(action == 'focus'){
 			return this.find(':input:visible').first().focus().select();
 		}else if(action == 'validate'){
@@ -1007,20 +1029,25 @@ jQuery(function($){
 		}
 
 		let sortable	= $mu.removeAttr('data-value').is('.sortable') && !$mu.closest('.disabled, .readonly')[0];
+		let $tag_input	= type == 'text' ? $mu.find('input.tag-input') : $();
 
-		if(type == 'text' && $mu.find('input.tag-input')[0]){
-			$mu.attr('data-validation', true).on('validate.wpjam', ()=> $mu.find('input:visible').val(''));
+		if($tag_input[0]){
+			if(!($tag_input.attr('class') || '').includes('-text')){
+				$tag_input.addClass('medium-text');
+			}
+
+			$mu.addClass('mu-tag-input').attr('data-validation', true).on('validate.wpjam', ()=> $mu.find('input:visible').val(''));
 		}else{
 			let dir	= $mu.data('direction') || (type == 'img' || $mu.data('tag_label') ? 'row' : 'column');
 			let row	= dir == 'row';
 
 			$mu.addClass('direction-'+dir).find('> .mu-item').wpjam_each($el => $el.append([
 				$el.is(':last-child') && '<a class="new-item button">'+(type == 'img' ? '' : $mu.data('button_text'))+'</a>',
-				'<a class="del-item '+(row ? 'dashicons dashicons-no-alt' : 'button')+'"></a>',
-				sortable && type != 'img' && '<span class="move-item dashicons dashicons-menu"></span>',
+				'<a class="del-item'+(type == 'img' ? ' del-icon' : '')+(row ? '' : ' button')+'">'+(row ? '': '删除')+'</a>',
+				sortable && type != 'img' && '<span class="move-item"></span>',
 			]));
 
-			['text', 'fields'].includes(type) && row && $mu.wpjam_mu('rest') > 0 && $mu.wpjam_mu('add_item', '');
+			['text', 'fields'].includes(type) && row && $mu.wpjam_mu('remaining') !== 0 && $mu.wpjam_mu('add_item', '');
 		}
 
 		sortable && $mu.sortable({cursor: 'move', items: '.mu-item:not(:last-child)'});
@@ -1046,22 +1073,17 @@ jQuery(function($){
 		}
 
 		let rel		= this.attr('rel');
-		let $btn	= $('<button type="button" class="dashicons dashicons-no-alt del-icon"></button>');
+		let $btn	= $('<button type="button" class="del-icon del-item"></button>');
 		let $modal	= $('<dialog class="wpjam-lightbox"></dialog>').append([$btn.one('click', ()=> $modal.remove()), $('<img>', {src})]).appendTo($('body'));
-
-		$modal[0].showModal();
-
 		let images	= rel ? $('[rel]').wpjam_filter('rel', rel).toArray().map(el => $(el).data('preview') || el.href) : [];
 		let length	= images.length;
+
+		$modal[0].showModal();
 
 		if(length > 1){
 			let index	= images.indexOf(src);
 
-			$modal.wrapInner('<div>').prepend(
-				$('<a>', {rel, 'data-preview':images.at((index - 1 + length) % length), class:'dashicons dashicons-arrow-left-alt2'})
-			).append(
-				$('<a>', {rel, 'data-preview':images.at((index + 1) % length), class:'dashicons dashicons-arrow-right-alt2'})
-			);
+			$modal.wrapInner('<div>').prepend($('<a>', {rel, 'data-preview':images.at((index - 1 + length) % length)})).append($('<a>', {rel, 'data-preview':images.at((index + 1) % length)}));
 		}
 
 		return e ? false : this;
@@ -1085,8 +1107,6 @@ jQuery(function($){
 			$tip.appendTo(this)[0].showPopover();
 		}else if(action === 'mouseleave'){
 			$tip.fadeOut(300);
-		}else{
-			this.is('[data-description]') && this.addClass('dashicons dashicons-editor-help');
 		}
 
 		return this;
@@ -1165,7 +1185,7 @@ jQuery(function($){
 			};
 		}
 
-		new Chart(this.css('aspect-ratio', options.aspectRatio).find('canvas')[0], {type, data, options, plugins: [{
+		new Chart(this.css('aspect-ratio', options.aspectRatio)[0], {type, data, options, plugins: [{
 			id: 'xLabel',
 			afterDraw(chart, args, label){
 				const x		= chart.scales.x;
@@ -1183,7 +1203,7 @@ jQuery(function($){
 		this.removeAttr('data-chart');
 	};
 
-	$.fn.wpjam_chart.selector	= '.wpjam-chart[data-chart]';
+	$.fn.wpjam_chart.selector	= 'canvas[data-chart]';
 
 	$.fn.wpjam_format = function(data){
 		if(data){
@@ -1215,7 +1235,7 @@ jQuery(function($){
 			if(this.is('th') || (this.is('i') && this.closest('th')[0])){
 				let index	= (this.is('th') ? this : this.closest('th')).index();
 
-				this.closest('table').find('tbody tr').wpjam_each($tr => $tr.find('td').eq(index).wpjam_each($td => $td.wpjam_format(
+				this.closest('table').find('tbody tr').wpjam_each($tr => $tr.children('td, th').eq(index).wpjam_each($td => $td.wpjam_format(
 					$tr.hasClass('avg-row') && !data.precision ? {...data, precision: 2} : data
 				)));
 			}else{
@@ -1244,21 +1264,9 @@ jQuery(function($){
 		spinner: '<span class="spinner is-active"></span>',
 
 		init: function(){
-			$.ajax	= this.enhance($.ajax, (options)=> {
-				let type	= typeof options.data;
-				let data	= type == 'string' ? this.parse_params(options.data) : (type == 'object' ? options.data : {});
-
-				if(data.action){
-					if(data.action.startsWith('wpjam-')){
-						data	= this.with_page(data);
-					}else if(['fetch-list', 'inline-save-tax', 'get-comments', 'replyto-comment'].includes(data.action)){
-						data.screen_id	= this.screen_id;
-						options.data	= type == 'string' ? $.param(data) : data;
-					}
-				}
-			}, 'before');
-
-			this.params	= this.parse_params(window.location.search, true);
+			if(list_table){
+				list_table.$form = $('form:has(.wp-list-table)').attr('novalidate', 'novalidate');
+			}
 
 			this.page_title_action && $('.wp-heading-inline:visible').last().wpjam_place(this.page_title_action, 'a.page-title-action', 'after');
 
@@ -1713,7 +1721,6 @@ jQuery(function($){
 
 	window.list_table = wpjam.list_table && {
 		...wpjam.list_table,
-		$form: $('form:has(.wp-list-table)').attr('novalidate', 'novalidate'),
 
 		load: function(data){
 			data && data.setting && _.extend(list_table, data.setting);
@@ -1816,8 +1823,6 @@ jQuery(function($){
 
 			if(!data || data.table || data.tablenav){
 				$('<div class="actions overallactions"></div>').append(this.overall_actions).wpjam_placeTo($form.removeData('initialized'), '.overallactions').insertBefore($('.tablenav.top').find('div.tablenav-pages, br.clear').first());
-
-				$form.find('.current-page').addClass('expandable').removeAttr('size').attr({type: 'number', min: 1, max: parseInt($form.find('span.total-pages').first().text())});
 			}
 		},
 
@@ -1901,18 +1906,15 @@ jQuery(function($){
 
 				data.sticky	&& $col.addClass('sticky-column').css('left', data.left);
 				data.nowrap	&& $col.addClass('nowrap');
-				data.check	&& $col.wpjam_each($td => $td.find('input')[0]
-					? $td.find('input').attr('title', '选择'+($td.nextAll('.column-primary')[0].childNodes[0].textContent.trim() || $td.find('input').val()))
-					: ($td.find('span')[0] || $td.append('<span class="dashicons dashicons-minus"></span>'))
-				);
+				data.check	&& $col.wpjam_each($td => $td.find('input')[0] && $td.find('input').attr('title', '选择'+($td.nextAll('.column-primary')[0].childNodes[0].textContent.trim() || $td.find('input').val())));
 			});
 
-			$el.find('.items.sortable').add($el.is('table') && this.sortable && this.$tbody).wpjam_each($s => {
+			$el.find('.image-items.sortable, .text-items.sortable').add($el.is('table') && this.sortable && this.$tbody).wpjam_each($s => {
 				let tbody	= $s.is('tbody');
 				let handle	= '.list-table-move-'+(tbody ? '' : 'item-')+'action';
 
 				$s.sortable({
-					...(tbody ? {items: this.sortable.items, axis:	'y'} : {items:	'> div.item'}),
+					...(tbody ? {items: this.sortable.items, axis:	'y'} : {items:	'> div[data-i]'}),
 					handle,
 					cursor:	'move',
 					start:	(e, ui)=> {
@@ -2190,8 +2192,24 @@ jQuery(function($){
 		}
 	};
 
-	wpjam.init();
-});
+	wpjam.params = wpjam.parse_params(window.location.search, true);
+
+	$.ajax	= wpjam.enhance($.ajax, (options)=> {
+		let type	= typeof options.data;
+		let data	= type == 'string' ? wpjam.parse_params(options.data) : (type == 'object' ? options.data : {});
+
+		if(data.action){
+			if(data.action.startsWith('wpjam-')){
+				data	= wpjam.with_page(data);
+			}else if(['fetch-list', 'inline-save-tax', 'get-comments', 'replyto-comment'].includes(data.action)){
+				data.screen_id	= wpjam.screen_id;
+				options.data	= type == 'string' ? $.param(data) : data;
+			}
+		}
+	}, 'before');
+
+	$(()=> wpjam.init());
+})(jQuery);
 
 jQuery.widget('wpjam.iris', jQuery.a8c.iris, {
 	_create: function(){

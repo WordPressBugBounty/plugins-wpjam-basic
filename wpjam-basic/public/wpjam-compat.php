@@ -529,7 +529,7 @@ function wpjam_get_referer(){
 }
 
 function wpjam_admin_tooltip($text, $tooltip){
-	return $text ? '<span class="tooltip" data-tooltip="'.esc_attr($tooltip).'">'.$text.'</span>' : '<span class="dashicons dashicons-editor-help tooltip" data-tooltip="'.esc_attr($tooltip).'"></span>';
+	return $text ? '<span class="tooltip" data-tooltip="'.esc_attr($tooltip).'">'.$text.'</span>' : '<span class="tooltip" data-description="'.esc_attr($tooltip).'"></span>';
 }
 
 function wpjam_add_admin_inline_script($data){
@@ -827,20 +827,8 @@ function wpjam_get_paths($platform){
 	return WPJAM_Path::get_by(['platform'=>$platform]);
 }
 
-function wpjam_get_path_item_link_tag($parsed, $text){
-	if($parsed['type'] == 'none'){
-		return $text;
-	}elseif($parsed['type'] == 'external'){
-		return '<a href_type="web_view" href="'.$parsed['url'].'">'.$text.'</a>';
-	}elseif($parsed['type'] == 'web_view'){
-		return '<a href_type="web_view" href="'.$parsed['src'].'">'.$text.'</a>';
-	}elseif($parsed['type'] == 'mini_program'){
-		return '<a href_type="mini_program" href="'.$parsed['path'].'" appid="'.$parsed['appid'].'">'.$text.'</a>';
-	}elseif($parsed['type'] == 'contact'){
-		return '<a href_type="contact" href="" tips="'.$parsed['tips'].'">'.$text.'</a>';
-	}elseif($parsed['type'] == ''){
-		return '<a href_type="path" page_key="'.$parsed['page_key'].'" href="'.$parsed['path'].'">'.$text.'</a>';
-	}
+function wpjam_get_path_item_link_tag($item, $text){
+	return WPJAM_Path::wrap($item, $text);
 }
 
 function wpjam_get_paths_by_post_type(){}

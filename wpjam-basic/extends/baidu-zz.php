@@ -160,45 +160,17 @@ class WPJAM_Baidu_ZZ{
 		}
 	}
 
-	public static function on_after_insert_post($post_id, $post){
-		if((defined('DOING_AUTOSAVE') && DOING_AUTOSAVE) || get_post_status($post) != 'publish' || !current_user_can('edit_post', $post_id)){
-			return;
-		}
-
-		self::submit_post($post_id, (wpjam_param('baidu_zz_daily', 'post') ? 'daily' : ''));
-	}
-
-	public static function on_post_submitbox_misc_actions(){ ?>
-		<div class="misc-pub-section" id="baidu_zz_section">
-			<input type="checkbox" name="baidu_zz_daily" id="baidu_zz" value="1">
-			<label for="baidu_zz_daily">提交给百度站长快速收录</label>
-		</div>
-	<?php }
-
-	public static function builtin_page_load($screen){
-		if(!self::submittable()){
-			return;
-		}
-
-		if($screen->base == 'edit'){
-			if(is_post_type_viewable($screen->post_type)){
-				wpjam_register_list_table_action('notify_baidu_zz', [
-					'title'			=> '提交到百度',
-					'post_status'	=> ['publish'],
-					'callback'		=> [self::class, 'submit_post'],
-					'bulk_callback'	=> [self::class, 'submit_post'],
-					'row_action'	=> false,
-					'bulk'			=> true,
-					'direct'		=> true
-				]);
-			}
-		}elseif($screen->base == 'post'){
-			if(is_post_type_viewable($screen->post_type)){
-				add_action('wp_after_insert_post',			[self::class, 'on_after_insert_post'], 10, 2);
-				add_action('post_submitbox_misc_actions',	[self::class, 'on_post_submitbox_misc_actions'],11);
-
-				wpjam_style('#post-body #baidu_zz_section:before{content: "\f103"; color:#82878c; font: normal 20px/1 dashicons; speak: none; display: inline-block; margin-left: -1px; padding-right: 3px; vertical-align: top; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }');
-			}
+	public static function load($screen){
+		if($screen->base == 'edit' && is_post_type_viewable($screen->post_type) && self::submittable()){
+			wpjam_register_list_table_action('notify_baidu_zz', [
+				'title'			=> '提交到百度',
+				'post_status'	=> ['publish'],
+				'callback'		=> [self::class, 'submit_post'],
+				'bulk_callback'	=> [self::class, 'submit_post'],
+				'row_action'	=> false,
+				'bulk'			=> true,
+				'direct'		=> true
+			]);
 		}
 	}
 

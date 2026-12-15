@@ -4,7 +4,7 @@ Donate link: https://wpjam.com/
 Tags: WPJAM, Memcached, 性能优化
 Requires at least: 6.9
 Requires PHP: 7.4
-Tested up to: 7.1
+Tested up to: 7.2
 Stable tag: trunk
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -53,7 +53,7 @@ WPJAM Basic 主要功能，就是去掉 WordPress 当中一些不常用的功能
 
 == Changelog ==
 
-= 7.1.5 =
+= 7.2 =
 * 新增函数 wpjam_contains，在数组中搜索指定关键字，并支持指定搜索字段。
 * 新增函数 wpjam_invalid，wpjam_throw 的快捷方式，抛出 invalid_ 类型的异常
 * 新增函数 wpjam_get_post_cache / wpjam_update_post_cache 基于最后修改时间进行缓存

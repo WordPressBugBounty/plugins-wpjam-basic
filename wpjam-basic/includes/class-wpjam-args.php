@@ -153,6 +153,7 @@ trait WPJAM_Items_Trait{
 
 	public static function get_item_actions(){
 		$args	= [
+			'title'			=> '',
 			'row_action'	=> false,
 			'value_callback'=> fn()=> '',
 			'data_callback'	=> fn($id)=> wpjam_try([static::class, 'get_item'], $id, static::get_param('i'), static::get_param('_field')),
@@ -160,10 +161,10 @@ trait WPJAM_Items_Trait{
 		];
 
 		return [
-			'add_item'	=>['page_title'=>'新增项目',	'title'=>'新增',	'dismiss'=>true]+array_merge($args, ['data_callback'=> fn()=> []]),
-			'edit_item'	=>['page_title'=>'修改项目',	'dashicon'=>'edit']+$args,
-			'del_item'	=>['page_title'=>'删除项目',	'dashicon'=>'no-alt',	'class'=>'del-icon',	'direct'=>true,	'confirm'=>true]+$args,
-			'move_item'	=>['page_title'=>'移动项目',	'dashicon'=>'move',		'class'=>'move-item',	'direct'=>true]+$args,
+			'add_item'	=>['page_title'=>'新增项目',	'class'=>'add-item',	'dismiss'=>true]+array_merge($args, ['data_callback'=>fn()=>[]]),
+			'edit_item'	=>['page_title'=>'修改项目',	'class'=>'edit-item']+$args,
+			'del_item'	=>['page_title'=>'删除项目',	'class'=>'del-item',	'direct'=>true,	'confirm'=>true]+$args,
+			'move_item'	=>['page_title'=>'移动项目',	'class'=>'move-item',	'direct'=>true]+$args,
 		];
 	}
 }
