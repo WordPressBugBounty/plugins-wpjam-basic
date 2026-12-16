@@ -754,121 +754,52 @@
 	];
 
 	$.fn.wpjam_mix_tag = function(e, ...args){
-		let is_e	= e ? _.isObject(e) : false;
-		let action	= is_e ? (e.data.action || e.type) : e;
+		let action	= e && _.isObject(e) ? (e.data.action || e.type) : e;
 
-		if(action){
-			if($(e.target).closest('.query-label')[0]){
+		if(action == 'create'){
+			return $('<span>', {class:'query-label', contenteditable:'false', 'data-value':args[0].value, text:args[0].label});
+		}else if(action == 'keydown'){
+			return e.key === 'Enter' ? false : this;
+		}else if(action){
+			let [$field, $editor]	= this.hasClass('mix-tag-editor') ? [this.prev(), this] : [this, this.next()];
+
+			let sep		= [...($field.data('sep') || []), ' '];
+			let sel		= window.getSelection();
+			let range	= action == 'add' ? $editor.data('range') : (sel.rangeCount ? sel.getRangeAt(0) : null);
+			let node	= range?.startContainer;
+
+			if(!node || !$editor[0].contains(node) || $(node).closest('.query-label')[0]){
 				return action == 'click' ? false : this;
 			}
 
-			if(action == 'keydown'){
-				if(e.key === 'Enter'){
-					e.preventDefault();
-				}
-			}
-
-			let $field, $editor, $hidden;
-
-			if(this.hasClass('mix-tag-editor')){
-				$editor	= this;
-				$hidden	= this.prev('input[type=hidden]');
-				$field	= $hidden.prev('input');
-			}else{
-				$field	= this;
-				$hidden	= this.next('input[type=hidden]');
-				$editor	= $hidden.next('.mix-tag-editor');
-			}
-
-			let sel	= window.getSelection();
-			let range, node, word;
-
-			if(sel.rangeCount){
-				range	= sel.getRangeAt(0);
-				node	= range.startContainer;
-
-				if(node){
-					if($editor[0].contains(node)){
-						$editor.data('range', range);
-					}else{
-						range	= $editor.data('range');
-						node	= range ? range.startContainer : null;
-					}
-				}
-
-				if(node && node.nodeType === Node.TEXT_NODE){
-					let sep	= [...($field.data('sep') || []), ' '];
-					let i	= range.startOffset - 1;
-
-					while(i >= 0 && !sep.includes(node.textContent[i])){
-						i--;
-					}
-
-					word = node.textContent.substring(i + 1, range.startOffset).trim();
-				}
-			}
+			let text	= node.nodeType === Node.TEXT_NODE ? node.textContent.substring(0, range.startOffset) : '';
+			let word	= text ? text.slice(sep.reduce((max, s) => Math.max(max, text.lastIndexOf(s)), -1)+1).trim() : '';
 
 			if(action == 'add'){
-				let $tag	= $('<span>', {class:'query-label', contenteditable:'false', 'data-value':args[0].value, text:args[0].label});
-				let blank	= document.createTextNode(' ');
-
-				if(range && node && $editor[0].contains(node)){
-					if(word){
-						range.setStart(node, range.startOffset - word.length);
-						range.deleteContents();
-					}
-
-					range.insertNode($tag[0]);
-					range.setStartAfter($tag[0]);
-					$tag.after(blank);
-					range.setStartAfter(blank);
-					range.collapse(true);
-				}else{
-					$editor.append($tag, blank);
-					range = document.createRange();
-					range.setStartAfter(blank);
-					range.collapse(true);
+				if(word){
+					range.setStart(node, range.startOffset - word.length);
+					range.deleteContents();
 				}
 
+				range.insertNode(this.wpjam_mix_tag('create', args[0])[0]);
+				range.collapse(false);
 				$editor.trigger('focus');
 
 				sel.removeAllRanges();
 				sel.addRange(range);
 			}else{
-				$field.autocomplete('option', {appendTo: $editor.parent(), position: {my: 'left top',  at: 'left bottom', of: e}});
-				$field.val(word).autocomplete('search', word);
+				$editor.data('range', range);
+				$field.autocomplete('option', {appendTo: $editor.parent(), position: {my: 'left top',  at: 'left bottom', of: e}}).autocomplete('search', word);
 
 				if(action == 'click'){
 					return false;
 				}
 			}
 
-			let parts = [];
-
-			$editor.contents().each(function(){
-				if(this.nodeType === Node.TEXT_NODE){
-					parts.push(this.textContent);
-				}else if(this.nodeType === Node.ELEMENT_NODE && $(this).hasClass('query-label')){
-					parts.push($(this).data('value'));
-				}
-			});
-
-			return $hidden.val(parts.join(' '));
+			return $field.val($.map($editor.contents(), v => v.nodeType === Node.TEXT_NODE ?  v.textContent : $(v).data('value')).join(' '));
 		}
 
-		let $hidden	= $('<input>', {type: 'hidden', name: this.attr('name'), value: this.val()}).insertAfter(this.removeAttr('name'));
-		let $editor	= $('<div>', {class: 'mix-tag-editor', contenteditable: 'true'}).insertAfter($hidden);
-		let value	= this.data('value');
-
-		value && value.forEach(item => {
-			if(typeof item === 'object'){
-				$('<span>', {class:'query-label', contenteditable:'false', 'data-value':item.value, text:item.label}).appendTo($editor);
-			}else{
-				$editor.append(document.createTextNode(item));
-			}
-		});
-
-		return this;
+		return this.addClass('hidden').after($('<div>', {class: 'mix-tag-editor', contenteditable: 'true'}).append($.map(this.data('value') || [], v => typeof v === 'object' ? this.wpjam_mix_tag('create', v) : document.createTextNode(v))));
 	};
 
 	$.fn.wpjam_mix_tag.selector = 'input.mix-tag[data-items], input.mix-tag[data-data_type]';
@@ -1280,8 +1211,8 @@
 			$(document).on('heartbeat-send', (e, data)=> this.query_data && $.extend(data, this.query_data));
 			$(document).on('widget-updated', (e, widget)=> widget.wpjam_init());
 			$(document).on('mousemove', (e)=> $('html').css({
-				'--wpjam-left':	(e.clientX+(e.clientX + 300 > window.innerWidth ? -305 : 5))+'px',
-				'--wpjam-top':	(e.clientY+(e.clientY + 220 > window.innerHeight ? -225 : 5))+'px'
+				'--jam-left':	(e.clientX+(e.clientX + 300 > window.innerWidth ? -305 : 5))+'px',
+				'--jam-top':	(e.clientY+(e.clientY + 220 > window.innerHeight ? -225 : 5))+'px'
 			}));
 
 			this.load();

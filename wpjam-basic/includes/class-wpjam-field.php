@@ -562,9 +562,7 @@ class WPJAM_Field extends WPJAM_Attr{
 	public function query_label($value){
 		if($this->has_class('mix-tag')){
 			$sep	= implode('|', array_map(fn($v)=> preg_quote($v, '/'), [' ', ...($this->data('sep') ?: [])]));
-			$value	= preg_split('/('.$sep.')/', trim(str_replace("\xc2\xa0", ' ', $value)), -1, PREG_SPLIT_NO_EMPTY | PREG_SPLIT_DELIM_CAPTURE);
-			$value	= wpjam_filter($value, fn($v)=> trim($v));
-			$value[]	= "\xc2\xa0";
+			$value	= wpjam_filter(preg_split('/('.$sep.')/', trim(str_replace("\xc2\xa0", ' ', $value)), -1, PREG_SPLIT_NO_EMPTY | PREG_SPLIT_DELIM_CAPTURE), fn($v)=> trim($v) !== '');
 		}
 
 		if($items = $this->data('items')){

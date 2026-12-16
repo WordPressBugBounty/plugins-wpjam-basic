@@ -214,7 +214,7 @@ class WPJAM_Admin extends WPJAM_Args{
 				if(($sv = $load['screen'] ?? '') && is_callable($sv) && !$sv($this->screen)){
 					return false;
 				}
-			
+
 				return wpjam_matches($this->screen, array_filter(wpjam_pick($load, ['base', 'post_type', 'taxonomy'])));
 			}
 		}), 'order', 'desc', 10) as $load){
@@ -395,15 +395,15 @@ class WPJAM_Admin extends WPJAM_Args{
 			wpjam_ajax('wpjam-query', [
 				'admin'			=> true,
 				'fields'		=> ['data_type'=> ['required'=>true]],
-				'callback'		=> fn($data)=> wpjam_query('data_type', $data),
-				'nonce_action'	=> fn($data)=> (wpjam_get_data_type($data['data_type'], $data['query_args'] ??= []) ?: wp_die('invalid_data_type'))->nonce_action($data['query_args']),
+				'callback'		=> fn($data)=> wpjam_query_data_type($data),
+				'nonce_action'	=> fn($data)=> wpjam_query_data_type($data, 'nonce_action'),
 			]);
 
 			wpjam_ajax('wpjam-upload', [
 				'admin'			=> true,
-				'allow'			=> fn()=> current_user_can('upload_files'), 
-				'nonce_action'	=> fn($data)=> 'upload-'.$data['name'].'-'.$data['accept'],
-				'callback'		=> fn($data)=> wpjam_upload($data['filename'] ?? $data['name'], $data)
+				'allow'			=> fn()=> current_user_can('upload_files'),
+				'callback'		=> fn($data)=> wpjam_upload($data),
+				'nonce_action'	=> fn($data)=> 'upload-'.$data['name'].'-'.$data['accept']
 			]);
 
 			$screen	= $_POST['screen_id'] ?? ($_POST['screen'] ?? '');
@@ -949,7 +949,7 @@ class WPJAM_Chart extends WPJAM_Args{
 					$title	= $args['day_label'] ?? '';
 					$fields	= $args['labels'] ?? [];
 				}
-			}	
+			}
 
 			if((!$items && $type !== 'compare') || !$fields){
 				return wpjam_tag();

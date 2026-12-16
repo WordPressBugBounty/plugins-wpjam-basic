@@ -661,7 +661,7 @@ class WPJAM_JSON extends WPJAM_Register{
 		}
 
 		if($type == 'data_type'){
-			return wpjam_query('data_type', $args+['search'=>wpjam_param('s')]);
+			return wpjam_query_data_type($args+['search'=>wpjam_param('s')]);
 		}elseif($type == 'setting'){
 			return wpjam_setting($args);
 		}elseif($type == 'config'){

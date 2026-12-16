@@ -61,6 +61,14 @@ function wpjam_get_data_type($name, $args=[]){
 	return WPJAM_Data_Type::get_instance($name, $args);
 }
 
+function wpjam_query_data_type($args, $output='items'){
+	$name	= wpjam_pull($args, 'data_type');
+	$query	= wp_parse_args(($args['query_args'] ?? $args) ?: []);
+	$object	= wpjam_get_data_type($name, $name == 'model' ? wpjam_pick($query, ['model', 'label_field', 'id_field']) : []) ?: wpjam_invalid('data_type');
+
+	return $output == 'nonce_action' ? $object->nonce_action($query) : ['items'=>$object->query_items($query+wpjam_pull($args, ['search']))];
+}
+
 // Platform & Path
 function wpjam_register_platform($name, $args){
 	return WPJAM_Platform::register($name, $args);
@@ -449,11 +457,6 @@ function wpjam_query($vars, ...$args){
 		}
 
 		return false;
-	}elseif($vars === 'data_type'){
-		$name	= wpjam_pull($args[0], 'data_type');
-		$args	= wp_parse_args(($args[0]['query_args'] ?? $args[0]) ?: [])+wpjam_pull($args[0], ['search']);
-
-		return ['items'=>[wpjam_get_data_type($name, $args) ?: wpjam_invalid('data_type'), 'query_items']($args)];
 	}elseif(in_array($vars, ['parse', 'render', true, false], true)){
 		if(is_bool($vars)){
 			trigger_error($vars);
@@ -832,7 +835,7 @@ function wpjam_mimes($accept){
 }
 
 function wpjam_upload($name, $args=[]){
-	return wpjam_file('upload', $name, $args);
+	return wpjam_file('upload', ...(is_array($name) ? [$name['filename'] ?? $name['name'], $name] : [$name, $args]));
 }
 
 function wpjam_download_url($url, $name='', $media=true, $post_id=0){
